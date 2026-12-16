@@ -1,0 +1,19 @@
+services:
+  mongodb:
+    image: mongo:7
+    container_name: smartcity_mongo
+    restart: always
+    ports:
+      - "27017:27017"
+    volumes:
+      - ../datos/mongo:/data/db
+
+  collector:
+    build: .
+    container_name: smartcity_collector
+    restart: always
+    depends_on:
+      - mongodb
+    environment:
+      - SMARTCITY_URL=http://192.168.223.10
+      - MONGO_URI=mongodb://mongodb:27017/

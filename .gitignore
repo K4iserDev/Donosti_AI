@@ -1,0 +1,27 @@
+
+# Entorno virtual
+.venv/
+venv/
+env/
+
+# Python: archivos compilados y caché
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Cachés y herramientas
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Archivos temporales
+*.log
+*.tmp
+
+# Configuración de editores
+.vscode/
+.idea/
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
