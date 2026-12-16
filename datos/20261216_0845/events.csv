@@ -1,0 +1,9 @@
+id,type,name,series,venue,venue_name,x,z,start,end,duration_h,status,attendance,extra_demand
+2026-014,protest,Manifestazioa klimaren alde,,constitucion,Plaza de la Constitución,-332,-542,2026-02-26T19:00:00,2026-02-26T21:00:00,2,upcoming,,
+2026-015,concert,Kontzertua · Kursaal,,kursaal,Kursaal,389,-608,2026-02-27T21:00:00,2026-02-28T00:00:00,3,upcoming,,
+2026-016,protest,Manifestazioa prezioen igoeraren aurka,,boulevard,Boulevard,-275,-475,2026-02-28T12:00:00,2026-02-28T14:00:00,2,upcoming,,
+2026-017,basketball,Gipuzkoa Basket · etxeko partida,,illunbe,Donostia Arena 2016,1579,1791,2026-03-01T12:30:00,2026-03-01T14:30:00,2,upcoming,,
+2026-018,football,Reala · etxeko partida,,anoeta,Reale Arena (Anoeta),607,1869,2026-03-01T14:00:00,2026-03-01T16:00:00,2,upcoming,,
+2026-019,protest,Manifestazioa prezioen igoeraren aurka,,boulevard,Boulevard,-275,-475,2026-03-07T12:00:00,2026-03-07T14:00:00,2,upcoming,,
+2026-020,protest,Manifestazioa 8M · Emakumeen eguna,,boulevard,Boulevard,-275,-475,2026-03-08T19:00:00,2026-03-08T21:00:00,2,upcoming,,
+2026-021,football,Reala · etxeko partida,,anoeta,Reale Arena (Anoeta),607,1869,2026-03-13T21:00:00,2026-03-13T23:00:00,2,upcoming,,
