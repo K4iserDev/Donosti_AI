@@ -1,0 +1,303 @@
+total_sensores: 60
+trafikoa:
+- id: S28
+  nombre: Av de la Libertad <-
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: 270.0
+  z: -321.0
+- id: S32
+  nombre: Av de la Libertad 3 <-
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: 51.0
+  z: -208.0
+- id: S34
+  nombre: Av de la Libertad 5 <-
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: -202.0
+  z: -78.0
+- id: S36
+  nombre: Av de la Libertad ->
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: 274.0
+  z: -310.0
+- id: S43
+  nombre: Arbol de Gernika Paseo ^
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: 182.0
+  z: 46.0
+- id: S44
+  nombre: Arbol de Gernika Paseoa v
+  barrio: Amara / Loiolako Erriberak
+  x: 143.0
+  z: 532.0
+- id: S46
+  nombre: Bizkaia Pasalekua
+  barrio: Amara / Loiolako Erriberak
+  x: 166.0
+  z: 828.0
+- id: S47
+  nombre: Bizkaia Pasalekua 2
+  barrio: Amara Hegoaldea / Anoeta
+  x: 338.0
+  z: 1216.0
+- id: S48
+  nombre: Loiolako erriberak <-
+  barrio: Amara / Loiolako Erriberak
+  x: 639.0
+  z: 1041.0
+- id: S49
+  nombre: Loiolako Erriberak ->
+  barrio: Amara / Loiolako Erriberak
+  x: 649.0
+  z: 1038.0
+- id: S50
+  nombre: P de los Fueros 2
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: 163.0
+  z: -208.0
+- id: S51
+  nombre: P de Colon
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: 320.0
+  z: -471.0
+- id: S53
+  nombre: Av de la Zurriola 1 <-
+  barrio: Alde Zaharra / Bulebarra
+  x: 522.0
+  z: -795.0
+- id: S54
+  nombre: Av de la Zurriola 2 <-
+  barrio: Alde Zaharra / Bulebarra
+  x: 101.0
+  z: -580.0
+- id: S55
+  nombre: Av de la Zurriola 3 <-
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: -98.0
+  z: -478.0
+- id: S57
+  nombre: Av de la Zurriola 1 ->
+  barrio: Alde Zaharra / Bulebarra
+  x: 523.0
+  z: -788.0
+- id: S58
+  nombre: Av de la Zurriola 2 ->
+  barrio: Alde Zaharra / Bulebarra
+  x: 103.0
+  z: -575.0
+- id: S59
+  nombre: Av de la Zurriola 3 ->
+  barrio: Alde Zaharra / Bulebarra
+  x: -14.0
+  z: -510.0
+- id: S60
+  nombre: P de Francia
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: 356.0
+  z: -147.0
+- id: S62
+  nombre: C hernani
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: -243.0
+  z: -233.0
+- id: S63
+  nombre: C Urbieta 1 v
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: -213.0
+  z: -19.0
+- id: S64
+  nombre: C Urbieta 2 v
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: -152.0
+  z: 99.0
+- id: S65
+  nombre: C Urbieta 3 v
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: -120.0
+  z: 163.0
+- id: S66
+  nombre: C Urbieta 4 v
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: -86.0
+  z: 230.0
+- id: S67
+  nombre: C Urbieta 5 v
+  barrio: Amara / Loiolako Erriberak
+  x: -42.0
+  z: 315.0
+- id: S68
+  nombre: C larramendi
+  barrio: Amara / Loiolako Erriberak
+  x: 37.0
+  z: 303.0
+- id: S69
+  nombre: C de Fuenterrabia
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: 28.0
+  z: 142.0
+- id: S71
+  nombre: C san Martin
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: 56.0
+  z: 31.0
+- id: S72
+  nombre: Egia Kalea
+  barrio: Amara / Loiolako Erriberak
+  x: 948.0
+  z: 366.0
+- id: S73
+  nombre: Pio Baroja <-
+  barrio: Amara / Loiolako Erriberak
+  x: -1415.0
+  z: 521.0
+- id: S77
+  nombre: Pio Baroja 2 <-
+  barrio: Amara / Loiolako Erriberak
+  x: -1098.0
+  z: 922.0
+- id: S78
+  nombre: Pio Baroja ->
+  barrio: Amara / Loiolako Erriberak
+  x: -1410.0
+  z: 515.0
+- id: S79
+  nombre: pio Baroja 2
+  barrio: Amara / Loiolako Erriberak
+  x: -1088.0
+  z: 917.0
+- id: S80
+  nombre: Av de la Libertad 2->
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: 143.0
+  z: -246.0
+- id: S82
+  nombre: Acceso Oeste / Ibaeta
+  barrio: Amara Hegoaldea / Anoeta
+  x: -2004.0
+  z: 1553.0
+- id: S84
+  nombre: Acceso Este / Intxaurrondo
+  barrio: Gros / Egia
+  x: 2603.0
+  z: -333.0
+- id: S86
+  nombre: Arteria L1 (-477, 1183)
+  barrio: Amara / Loiolako Erriberak
+  x: -477.0
+  z: 1176.0
+- id: S87
+  nombre: Arteria L1 (-48, 1269)
+  barrio: Amara Hegoaldea / Anoeta
+  x: -53.0
+  z: 1265.0
+- id: S88
+  nombre: Arteria L1 (-465, 289)
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: -470.0
+  z: 293.0
+- id: S89
+  nombre: Arteria L5 (2316, 1667)
+  barrio: Amara Hegoaldea / Anoeta
+  x: 2320.0
+  z: 1664.0
+oinezkoak:
+- id: P2
+  nombre: P C Urbieta 5 v
+  barrio: Amara / Loiolako Erriberak
+  x: -42.0
+  z: 315.0
+- id: P3
+  nombre: P C Urbieta 2 v
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: -152.0
+  z: 99.0
+- id: P4
+  nombre: P C Urbieta 4 v
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: -86.0
+  z: 230.0
+- id: P5
+  nombre: P Bizkaia Pasalekua 2
+  barrio: Amara Hegoaldea / Anoeta
+  x: 338.0
+  z: 1216.0
+- id: P6
+  nombre: P Arbol de Gernika Paseoa v
+  barrio: Amara / Loiolako Erriberak
+  x: 143.0
+  z: 532.0
+- id: P7
+  nombre: P Av de la Libertad ->
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: 274.0
+  z: -310.0
+- id: P8
+  nombre: P C de Fuenterrabia
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: 28.0
+  z: 142.0
+- id: P9
+  nombre: P C larramendi
+  barrio: Amara / Loiolako Erriberak
+  x: 37.0
+  z: 303.0
+- id: P10
+  nombre: P Av de la Libertad 3 <-
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: 51.0
+  z: -208.0
+- id: P11
+  nombre: P C Urbieta 3 v
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: -120.0
+  z: 163.0
+- id: P12
+  nombre: P Av de la Libertad 5 <-
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: -202.0
+  z: -78.0
+- id: P13
+  nombre: P C Urbieta 1 v
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: -213.0
+  z: -19.0
+- id: P14
+  nombre: P Pio Baroja <-
+  barrio: Amara / Loiolako Erriberak
+  x: -1415.0
+  z: 521.0
+- id: P15
+  nombre: P Egia Kalea
+  barrio: Amara / Loiolako Erriberak
+  x: 948.0
+  z: 366.0
+- id: P16
+  nombre: P Arbol de Gernika Paseo ^
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: 182.0
+  z: 46.0
+- id: P17
+  nombre: P P de Francia
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: 356.0
+  z: -147.0
+- id: P18
+  nombre: P Pio Baroja 2 <-
+  barrio: Amara / Loiolako Erriberak
+  x: -1098.0
+  z: 922.0
+- id: P19
+  nombre: P Av de la Zurriola 3 <-
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: -98.0
+  z: -478.0
+- id: P20
+  nombre: P P de los Fueros 2
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: 163.0
+  z: -208.0
+- id: P21
+  nombre: P P de Colon
+  barrio: Erdialdea / Askatasunaren Hirib.
+  x: 320.0
+  z: -471.0

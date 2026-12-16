@@ -2,7 +2,7 @@ import os
 import yaml
 import pandas as pd
 from pymongo import MongoClient
-from sentsoreak.ubicacion_sensores import estimar_zona
+from sentsoreak.sentsoren_ubikazioa import estimar_zona
 
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://192.168.223.11:27017")
 DB_NAME = os.getenv("DB_NAME", "smartcity_donostia")
