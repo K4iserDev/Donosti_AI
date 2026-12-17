@@ -1,0 +1,150 @@
+diff --git a/etl/extras.py b/etl/extras.py
+new file mode 100644
+index 0000000..4721ddb
+--- /dev/null
++++ b/etl/extras.py
+@@ -0,0 +1,84 @@
++# etl/extras.py
++"""Limpia buses, bicis, parkings y eventos procesando solo lo nuevo."""
++import pandas as pd
++from pymongo import ASCENDING, DESCENDING, MongoClient, UpdateOne
++
++from etl.extract import DB_NAME, MONGO_URI
++from etl.transform import _gehitu_denbora
++
++LOTE = 20_000
++MARGEN = pd.Timedelta(minutes=15)
++
++# origen: (destino, columna que identifica cada elemento)
++SERIES = {
++    "autobusak": ("autobusak_garbia", "line_id"),
++    "bizikletak": ("bizikletak_garbia", "station_id"),
++    "aparkalekuak": ("aparkalekuak_garbia", "parking_id"),
++}
++
++
++def _limpiar(docs: list, clave: str) -> list:
++    df = pd.DataFrame(docs)
++    if not {"timestamp", clave}.issubset(df.columns):
++        raise ValueError(f"Faltan las columnas timestamp o {clave}: {list(df.columns)}")
++    df = _gehitu_denbora(df.dropna(subset=["timestamp", clave]))
++    df = df.dropna(subset=["timestamp"]).drop_duplicates(["timestamp", clave], keep="last")
++
++    # Buses: sin negativos y con la proporción de viajeros desatendidos
++    if {"passengers", "waiting", "unserved"}.issubset(df.columns):
++        for col in ["passengers", "waiting", "unserved"]:
++            valores = pd.to_numeric(df[col], errors="coerce")
++            df[col] = valores.where(valores >= 0)
++        df["ratio_desatendidos"] = df["unserved"] / (df["passengers"] + df["waiting"] + 1.0)
++
++    return df.astype(object).where(df.notna(), None).to_dict("records")
++
++
++def _guardar(destino, registros: list, claves: list):
++    ops = [UpdateOne({k: r[k] for k in claves}, {"$set": r}, upsert=True) for r in registros]
++    if ops:
++        destino.bulk_write(ops, ordered=False)
++
++
++def _procesar_serie(db, origen: str, nombre: str, clave: str) -> int:
++    destino = db[nombre]
++    destino.create_index([("timestamp", ASCENDING), (clave, ASCENDING)])
++    db[origen].create_index("timestamp")
++
++    filtro = {}
++    ultimo = destino.find_one(sort=[("timestamp", DESCENDING)])
++    if ultimo:
++        desde = pd.Timestamp(ultimo["timestamp"]) - MARGEN
++        filtro = {"timestamp": {"$gte": desde.strftime("%Y-%m-%dT%H:%M:%S")}}
++
++    # En orden de fecha y por lotes: si se corta, continúa donde iba
++    total, lote = 0, []
++    for doc in db[origen].find(filtro, {"_id": 0}).sort("timestamp", ASCENDING):
++        lote.append(doc)
++        if len(lote) == LOTE:
++            registros = _limpiar(lote, clave)
++            _guardar(destino, registros, ["timestamp", clave])
++            total, lote = total + len(registros), []
++    if lote:
++        registros = _limpiar(lote, clave)
++        _guardar(destino, registros, ["timestamp", clave])
++        total += len(registros)
++    return total
++
++
++def _procesar_eventos(db) -> int:
++    # Son muy pocos y pueden modificarse, así que se revisan todos
++    docs = [d for d in db["ekitaldiak"].find({}, {"_id": 0}) if d.get("id") is not None]
++    _guardar(db["ekitaldiak_garbia"], docs, ["id"])
++    return len(docs)
++
++
++def procesar_extras():
++    with MongoClient(MONGO_URI) as client:
++        db = client[DB_NAME]
++        for origen, (destino, clave) in SERIES.items():
++            try:
++                print(f"  • {destino}: {_procesar_serie(db, origen, destino, clave)} procesados")
++            except Exception as exc:
++                print(f"  • Error en {origen}: {exc}")
++        print(f"  • ekitaldiak_garbia: {_procesar_eventos(db)} procesados")
+diff --git a/etl/load.py b/etl/load.py
+index bf6d455..c990ba9 100644
+--- a/etl/load.py
++++ b/etl/load.py
+@@ -10,7 +10,6 @@ from etl.kalitatea import auditar_calidad_peatones, auditar_calidad_trafico
+ from etl.transform import (
+     inprimatu_etl_laburpena,
+     kargatu_sentsore_katalogoa,
+-    limpiar_buses,
+     limpiar_hiria,
+     limpiar_peatones,
+     limpiar_trafico,
+@@ -192,7 +191,6 @@ def ejecutar_etl(incremental: bool = True, guardar_en_mongo: bool = True) -> dic
+         print("  Ez dago erregistro berririk.")
+         return {}
+ 
+-    raw_b = cargar_coleccion("autobusak")
+     raw_c = cargar_coleccion("eguraldia")
+ 
+     # 3. DATA QUALITY AUDIT (solo lo reciente)
+@@ -204,7 +202,6 @@ def ejecutar_etl(incremental: bool = True, guardar_en_mongo: bool = True) -> dic
+     # 4. TRANSFORM (se limpia con contexto y se recorta después)
+     df_t_nuevo = _solo_recientes(limpiar_trafico(raw_t), wm_t)
+     df_p_nuevo = _solo_recientes(limpiar_peatones(raw_p), wm_p)
+-    df_b_nuevo = limpiar_buses(raw_b)
+     df_h_nuevo = _solo_recientes(limpiar_hiria(raw_h, raw_c), wm_h)
+ 
+     # 5. LOAD SILVER (Parquet acumulado + Upsert incremental en MongoDB)
+@@ -215,8 +212,6 @@ def ejecutar_etl(incremental: bool = True, guardar_en_mongo: bool = True) -> dic
+     df_t_total = actualizar_parquet(df_t_nuevo, "trafikoa", ["sensor_id", "timestamp"], incremental=es_inc_t)
+     df_p_total = actualizar_parquet(df_p_nuevo, "oinezkoak", ["sensor_id", "timestamp"], incremental=es_inc_p)
+     df_h_total = actualizar_parquet(df_h_nuevo, "hiria", ["timestamp"], incremental=es_inc_h)
+-    if not df_b_nuevo.empty:
+-        actualizar_parquet(df_b_nuevo, "buses", ["line_id", "timestamp"], incremental=False)
+ 
+     mongo_counts = {}
+     if guardar_en_mongo:
+diff --git a/etl/pipeline.py b/etl/pipeline.py
+index f481c47..384dd4b 100644
+--- a/etl/pipeline.py
++++ b/etl/pipeline.py
+@@ -4,6 +4,7 @@ import logging
+ import os
+ import time
+ 
++from etl.extras import procesar_extras
+ from etl.load import ejecutar_etl
+ 
+ INTERVALO_SEG = int(os.getenv("ETL_INTERVALO_SEG", "300"))
+@@ -17,6 +18,10 @@ def main():
+         except Exception:
+             # Un fallo puntual (Mongo caído, dato raro) no detiene el proceso
+             logging.exception("El ETL ha fallado; se reintenta en %s s", INTERVALO_SEG)
++        try:
++            procesar_extras()
++        except Exception:
++            logging.exception("Fallo al procesar buses, bicis, parkings o eventos")
+         time.sleep(INTERVALO_SEG)
+ 
+ 
