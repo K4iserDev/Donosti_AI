@@ -124,6 +124,8 @@ def limpiar_buses(df: pd.DataFrame) -> pd.DataFrame:
         return df
     df = _gehitu_denbora(df)
     df = df.sort_values(["line_id", "timestamp"]).drop_duplicates(subset=["line_id", "timestamp"])
+    df = _numericas(df, ["stops", "buses", "passengers", "capacity", "occupancy_pct",
+                         "full_buses", "waiting", "left_behind", "fleet", "unserved"])
     # Geralekuan igo ezinik geratutako bidaiariengatiko zigorra
     df["ratio_desatendidos"] = df["unserved"] / (df["passengers"] + df["waiting"] + 1.0)
     return df.reset_index(drop=True)
@@ -149,6 +151,117 @@ def limpiar_hiria(df_hiria: pd.DataFrame, df_clima: pd.DataFrame = None) -> pd.D
         )
         df["llueve"] = (df["rain_mm_h"].fillna(0) > 0.1).astype(int)
     return df.reset_index(drop=True)
+
+
+def _zona_cercana(x: pd.Series, z: pd.Series, katalogoa: dict = None) -> pd.Series:
+    """Asigna a cada punto (x, z) el barrio del sensor del catálogo más cercano."""
+    katalogoa = katalogoa if katalogoa is not None else kargatu_sentsore_katalogoa()
+    puntos = [
+        (float(s["x"]), float(s["z"]), s.get("barrio") or s.get("zona") or "Ezezaguna")
+        for tipo in ("trafikoa", "oinezkoak")
+        for s in katalogoa.get(tipo, [])
+        if s.get("x") is not None and s.get("z") is not None
+    ]
+    if not puntos or len(x) == 0:
+        return pd.Series("Ezezaguna", index=x.index)
+    # Se calcula solo una vez por coordenada distinta (hay pocas estaciones/parkings)
+    coords = pd.DataFrame({"x": pd.to_numeric(x, errors="coerce"), "z": pd.to_numeric(z, errors="coerce")})
+    unicas = coords.drop_duplicates()
+    xs = unicas["x"].to_numpy(dtype=float)
+    zs = unicas["z"].to_numpy(dtype=float)
+    px = np.array([p[0] for p in puntos])
+    pz = np.array([p[1] for p in puntos])
+    barrios = np.array([p[2] for p in puntos], dtype=object)
+    dist = (xs[:, None] - px[None, :]) ** 2 + (zs[:, None] - pz[None, :]) ** 2
+    zona = barrios[np.nanargmin(np.where(np.isnan(dist), np.inf, dist), axis=1)]
+    unicas = unicas.assign(zona=np.where(np.isnan(xs) | np.isnan(zs), "Ezezaguna", zona))
+    return coords.merge(unicas, on=["x", "z"], how="left")["zona"].set_axis(x.index)
+
+
+def _numericas(df: pd.DataFrame, columnas: list[str]) -> pd.DataFrame:
+    for c in columnas:
+        if c in df.columns:
+            df[c] = pd.to_numeric(df[c], errors="coerce")
+    return df
+
+
+def limpiar_parkings(df: pd.DataFrame, katalogoa: dict = None) -> pd.DataFrame:
+    """Aparkalekuak: plazas fuera de rango, ocupación recalculada y zona."""
+    if df.empty:
+        return df
+    df = _gehitu_denbora(df)
+    df = df.dropna(subset=["timestamp", "parking_id"])
+    df = df.sort_values(["parking_id", "timestamp"]).drop_duplicates(subset=["parking_id", "timestamp"], keep="last")
+    df = _numericas(df, ["capacity", "occupied", "free", "occupancy_pct"])
+
+    # Capacidad: si falta o es 0, la mayor vista en ese parking
+    cap_max = df.groupby("parking_id")["capacity"].transform("max")
+    df["capacity"] = df["capacity"].where(df["capacity"] > 0, cap_max)
+    df = df[df["capacity"] > 0].copy()
+
+    # Ocupadas: si falta, capacidad - libres; siempre entre 0 y la capacidad
+    df["occupied"] = df["occupied"].fillna(df["capacity"] - df["free"])
+    df["occupied"] = df.groupby("parking_id")["occupied"].transform(lambda s: s.interpolate().ffill().bfill())
+    df["occupied"] = df["occupied"].clip(lower=0, upper=df["capacity"])
+    df["free"] = df["capacity"] - df["occupied"]
+    df["occupancy_pct"] = (df["occupied"] / df["capacity"] * 100).round(1)
+    df["lleno"] = (df["occupancy_pct"] >= 95).astype(int)
+
+    # Coordenadas: los ids tipo "U-76_534" llevan (x, z) dentro
+    coords = df["parking_id"].astype(str).str.extract(r"(-?\d+)_(-?\d+)$")
+    df["x"] = pd.to_numeric(coords[0], errors="coerce")
+    df["z"] = pd.to_numeric(coords[1], errors="coerce")
+    df["zona"] = _zona_cercana(df["x"], df["z"], katalogoa)
+    return df.reset_index(drop=True)
+
+
+def limpiar_bicis(df: pd.DataFrame, katalogoa: dict = None) -> pd.DataFrame:
+    """Bizikletak: bicis/anclajes coherentes con la capacidad, estación vacía/llena y zona."""
+    if df.empty:
+        return df
+    df = _gehitu_denbora(df)
+    df = df.dropna(subset=["timestamp", "station_id"])
+    df = df.sort_values(["station_id", "timestamp"]).drop_duplicates(subset=["station_id", "timestamp"], keep="last")
+    df = _numericas(df, ["x", "z", "capacity", "bikes", "free_docks", "takes", "returns", "occupancy_pct"])
+
+    cap_max = df.groupby("station_id")["capacity"].transform("max")
+    df["capacity"] = df["capacity"].where(df["capacity"] > 0, cap_max)
+    df = df[df["capacity"] > 0].copy()
+
+    df["bikes"] = df["bikes"].fillna(df["capacity"] - df["free_docks"])
+    df["bikes"] = df.groupby("station_id")["bikes"].transform(lambda s: s.interpolate().ffill().bfill())
+    df["bikes"] = df["bikes"].clip(lower=0, upper=df["capacity"])
+    df["free_docks"] = df["capacity"] - df["bikes"]
+    df["occupancy_pct"] = (df["bikes"] / df["capacity"] * 100).round(1)
+    for c in ["takes", "returns"]:
+        df[c] = df[c].clip(lower=0).fillna(0)
+    df["sin_bicis"] = (df["bikes"] == 0).astype(int)
+    df["sin_huecos"] = (df["free_docks"] == 0).astype(int)
+    df["zona"] = _zona_cercana(df["x"], df["z"], katalogoa)
+    return df.reset_index(drop=True)
+
+
+def limpiar_eventos(df: pd.DataFrame, katalogoa: dict = None) -> pd.DataFrame:
+    """Ekitaldiak: fechas, duración, asistencia numérica y zona."""
+    if df.empty:
+        return df
+    df = df.copy()
+    df = df.dropna(subset=["id"]).drop_duplicates(subset=["id"], keep="last")
+    df["start"] = pd.to_datetime(df["start"], format="mixed", errors="coerce")
+    df["end"] = pd.to_datetime(df["end"], format="mixed", errors="coerce")
+    df = df.dropna(subset=["start"])
+    df = _numericas(df, ["x", "z", "duration_h", "attendance", "extra_demand"])
+
+    # Si no hay fin, se calcula con la duración (o 2 h por defecto)
+    df["duration_h"] = df["duration_h"].fillna((df["end"] - df["start"]).dt.total_seconds() / 3600).fillna(2)
+    df["end"] = df["end"].fillna(df["start"] + pd.to_timedelta(df["duration_h"], unit="h"))
+    df = df[df["end"] >= df["start"]].copy()
+
+    df["hora_inicio"] = df["start"].dt.hour
+    df["dia_semana"] = df["start"].dt.day_of_week
+    df["es_finde"] = df["dia_semana"].isin([5, 6]).astype(int)
+    df["zona"] = _zona_cercana(df["x"], df["z"], katalogoa)
+    return df.sort_values("start").reset_index(drop=True)
 
 
 def _formateatu_byteak(byte_kop: int) -> str:

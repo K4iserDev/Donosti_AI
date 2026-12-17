@@ -10,8 +10,11 @@ from etl.kalitatea import auditar_calidad_peatones, auditar_calidad_trafico
 from etl.transform import (
     inprimatu_etl_laburpena,
     kargatu_sentsore_katalogoa,
+    limpiar_bicis,
     limpiar_buses,
+    limpiar_eventos,
     limpiar_hiria,
+    limpiar_parkings,
     limpiar_peatones,
     limpiar_trafico,
 )
@@ -35,9 +38,9 @@ def obtener_ultimo_timestamp(nombre_coleccion: str):
     return None
 
 
-def _leer_bronze(nombre: str, marca):
-    """Lee lo nuevo más 7 días de contexto, necesarios para percentiles e interpolación."""
-    desde = None if marca is None else marca - CONTEXTO
+def _leer_bronze(nombre: str, marca, contexto: pd.Timedelta = CONTEXTO):
+    """Lee lo nuevo más un contexto (7 días por defecto, para percentiles e interpolación)."""
+    desde = None if marca is None else marca - contexto
     return cargar_coleccion(nombre, desde_timestamp=desde)
 
 
@@ -171,6 +174,37 @@ def generar_capa_gold(df_t: pd.DataFrame, df_p: pd.DataFrame) -> dict[str, pd.Da
     return gold
 
 
+def generar_gold_movilidad(df_park: pd.DataFrame, df_bici: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    """Gold de parkings y bicis: perfil medio por zona, día de la semana y hora."""
+    gold = {}
+    if not df_park.empty:
+        gold["gold_aparkalekuak_auzo_orduka"] = (
+            df_park.groupby(["zona", "dia_semana", "es_finde", "hora"], as_index=False)
+            .agg(
+                aparkaleku_kop=("parking_id", "nunique"),
+                plazak=("capacity", "mean"),
+                okupazio_ehunekoa=("occupancy_pct", "mean"),
+                beteta_ehunekoa=("lleno", "mean"),
+            )
+            .round(2)
+        )
+    if not df_bici.empty:
+        gold["gold_bizikletak_auzo_orduka"] = (
+            df_bici.groupby(["zona", "dia_semana", "es_finde", "hora"], as_index=False)
+            .agg(
+                geltoki_kop=("station_id", "nunique"),
+                bizikletak=("bikes", "mean"),
+                okupazio_ehunekoa=("occupancy_pct", "mean"),
+                hutsik_ehunekoa=("sin_bicis", "mean"),
+                beteta_ehunekoa=("sin_huecos", "mean"),
+                hartuak=("takes", "mean"),
+                itzuliak=("returns", "mean"),
+            )
+            .round(2)
+        )
+    return gold
+
+
 def ejecutar_etl(incremental: bool = True, guardar_en_mongo: bool = True) -> dict:
     """Ejecuta el pipeline ETL en modo incremental (solo datos nuevos) o completo."""
     t0 = time.perf_counter()
@@ -182,18 +216,26 @@ def ejecutar_etl(incremental: bool = True, guardar_en_mongo: bool = True) -> dic
     wm_t = _marca("trafikoa", incremental)
     wm_p = _marca("oinezkoak", incremental)
     wm_h = _marca("hiria", incremental)
+    wm_b = _marca("autobusak", incremental)
+    wm_k = _marca("aparkalekuak", incremental)
+    wm_z = _marca("bizikletak", incremental)
 
     # 2. EXTRACT (Bronze)
     raw_t = _leer_bronze("trafikoa", wm_t)
     raw_p = _leer_bronze("oinezkoak", wm_p)
     raw_h = _leer_bronze("hiria", wm_h)
+    # Buses, parkings y bicis no necesitan 7 días de contexto: solo lo nuevo
+    raw_b = _leer_bronze("autobusak", wm_b, MARGEN)
+    raw_k = _leer_bronze("aparkalekuak", wm_k, MARGEN)
+    raw_z = _leer_bronze("bizikletak", wm_z, MARGEN)
 
-    if not any(_hay_datos_nuevos(df, wm) for df, wm in [(raw_t, wm_t), (raw_p, wm_p), (raw_h, wm_h)]):
+    pares = [(raw_t, wm_t), (raw_p, wm_p), (raw_h, wm_h), (raw_b, wm_b), (raw_k, wm_k), (raw_z, wm_z)]
+    if not any(_hay_datos_nuevos(df, wm) for df, wm in pares):
         print("  Ez dago erregistro berririk.")
         return {}
 
-    raw_b = cargar_coleccion("autobusak")
     raw_c = cargar_coleccion("eguraldia")
+    raw_e = cargar_coleccion("ekitaldiak")  # pocos registros: se reprocesan enteros
 
     # 3. DATA QUALITY AUDIT (solo lo reciente)
     nuevo_t = _solo_recientes(raw_t, wm_t)
@@ -204,19 +246,27 @@ def ejecutar_etl(incremental: bool = True, guardar_en_mongo: bool = True) -> dic
     # 4. TRANSFORM (se limpia con contexto y se recorta después)
     df_t_nuevo = _solo_recientes(limpiar_trafico(raw_t), wm_t)
     df_p_nuevo = _solo_recientes(limpiar_peatones(raw_p), wm_p)
-    df_b_nuevo = limpiar_buses(raw_b)
+    df_b_nuevo = _solo_recientes(limpiar_buses(raw_b), wm_b)
     df_h_nuevo = _solo_recientes(limpiar_hiria(raw_h, raw_c), wm_h)
+    df_k_nuevo = _solo_recientes(limpiar_parkings(raw_k, katalogoa), wm_k)
+    df_z_nuevo = _solo_recientes(limpiar_bicis(raw_z, katalogoa), wm_z)
+    df_e = limpiar_eventos(raw_e, katalogoa)
 
     # 5. LOAD SILVER (Parquet acumulado + Upsert incremental en MongoDB)
     es_inc_t = incremental and wm_t is not None
     es_inc_p = incremental and wm_p is not None
     es_inc_h = incremental and wm_h is not None
+    es_inc_b = incremental and wm_b is not None
+    es_inc_k = incremental and wm_k is not None
+    es_inc_z = incremental and wm_z is not None
 
     df_t_total = actualizar_parquet(df_t_nuevo, "trafikoa", ["sensor_id", "timestamp"], incremental=es_inc_t)
     df_p_total = actualizar_parquet(df_p_nuevo, "oinezkoak", ["sensor_id", "timestamp"], incremental=es_inc_p)
     df_h_total = actualizar_parquet(df_h_nuevo, "hiria", ["timestamp"], incremental=es_inc_h)
-    if not df_b_nuevo.empty:
-        actualizar_parquet(df_b_nuevo, "buses", ["line_id", "timestamp"], incremental=False)
+    df_b_total = actualizar_parquet(df_b_nuevo, "autobusak", ["line_id", "timestamp"], incremental=es_inc_b)
+    df_k_total = actualizar_parquet(df_k_nuevo, "aparkalekuak", ["parking_id", "timestamp"], incremental=es_inc_k)
+    df_z_total = actualizar_parquet(df_z_nuevo, "bizikletak", ["station_id", "timestamp"], incremental=es_inc_z)
+    actualizar_parquet(df_e, "ekitaldiak", incremental=False)
 
     mongo_counts = {}
     if guardar_en_mongo:
@@ -232,6 +282,16 @@ def ejecutar_etl(incremental: bool = True, guardar_en_mongo: bool = True) -> dic
             mongo_counts["hiria_garbia"] = guardar_mongo(
                 df_h_nuevo, "hiria_garbia", ["timestamp"], reemplazar=not es_inc_h
             )
+
+        for df_n, col_n, claves, es_inc in [
+            (df_b_nuevo, "autobusak_garbia", ["line_id", "timestamp"], es_inc_b),
+            (df_k_nuevo, "aparkalekuak_garbia", ["parking_id", "timestamp"], es_inc_k),
+            (df_z_nuevo, "bizikletak_garbia", ["station_id", "timestamp"], es_inc_z),
+        ]:
+            if not df_n.empty:
+                mongo_counts[col_n] = guardar_mongo(df_n, col_n, claves, reemplazar=not es_inc)
+        if not df_e.empty:
+            mongo_counts["ekitaldiak_garbia"] = guardar_mongo(df_e, "ekitaldiak_garbia", reemplazar=True)
 
         # Incidencias: upsert, para no repetirlas en cada ciclo
         for col_inc, df_inc, motivo in [
@@ -251,6 +311,7 @@ def ejecutar_etl(incremental: bool = True, guardar_en_mongo: bool = True) -> dic
 
     # 6. AGGREGATE & LOAD GOLD (siempre sobre el histórico completo de Parquet)
     gold_datasets = generar_capa_gold(df_t_total, df_p_total)
+    gold_datasets.update(generar_gold_movilidad(df_k_total, df_z_total))
     for nombre_gold, df_g in gold_datasets.items():
         if not df_g.empty:
             actualizar_parquet(df_g, nombre_gold, directorio=DIR_GOLD, incremental=False)
@@ -276,8 +337,13 @@ def ejecutar_etl(incremental: bool = True, guardar_en_mongo: bool = True) -> dic
             print(f"  • {col_nombre:<26} ({total:,} dokumentu prozesatuta)".replace(",", "."))
         print()
 
-    return {"trafikoa": df_t_total, "oinezkoak": df_p_total, "hiria": df_h_total, **gold_datasets}
+    return {
+        "trafikoa": df_t_total, "oinezkoak": df_p_total, "hiria": df_h_total,
+        "autobusak": df_b_total, "aparkalekuak": df_k_total, "bizikletak": df_z_total,
+        "ekitaldiak": df_e, **gold_datasets,
+    }
 
 
 if __name__ == "__main__":
     ejecutar_etl(incremental=True, guardar_en_mongo=True)
+    
