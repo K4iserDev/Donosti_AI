@@ -190,16 +190,16 @@ trafikoa:
   barrio: Amara Hegoaldea / Anoeta
   x: -53.0
   z: 1265.0
-- id: S88
-  nombre: Arteria L1 (-465, 289)
-  barrio: Erdialdea / Askatasunaren Hirib.
-  x: -470.0
-  z: 293.0
 - id: S89
   nombre: Arteria L5 (2316, 1667)
   barrio: Amara Hegoaldea / Anoeta
   x: 2320.0
   z: 1664.0
+- id: S90
+  nombre: Arteria L1 (456, 1674)
+  barrio: Amara Hegoaldea / Anoeta
+  x: 461.0
+  z: 1670.0
 oinezkoak:
 - id: P2
   nombre: P C Urbieta 5 v
