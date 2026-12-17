@@ -20,9 +20,9 @@ BILDUMAK = {
     "hiria":        ("/api/city.csv",        ["timestamp"]),
     "trafikoa":     ("/api/traffic.csv",     ["timestamp", "sensor_id"]),
     "oinezkoak":  ("/api/pedestrians.csv", ["timestamp", "sensor_id"]),
-    "autobusak":    ("/api/buses.csv",       ["timestamp", "id"]),
-    "bizikletak":   ("/api/bikes.csv",       ["timestamp", "id"]),
-    "aparkalekuak": ("/api/parking.csv",     ["timestamp", "id"]),
+    "autobusak":    ("/api/buses.csv",       ["timestamp", "line_id"]),
+    "bizikletak":   ("/api/bikes.csv",       ["timestamp", "station_id"]),
+    "aparkalekuak": ("/api/parking.csv",     ["timestamp", "parking_id"]),
     "eguraldia":    ("/api/weather.csv",     ["time"]),
     "ekitaldiak":   ("/api/events.csv",      ["id"]),
 }

@@ -4,12 +4,12 @@ services:
     container_name: smartcity_mongo
     restart: always
     ports:
-      - "27017:27017"
+      - "27019:27017"
     volumes:
       - ../datos/mongo:/data/db
 
   collector:
-    build: .
+    build: ./collector
     container_name: smartcity_collector
     restart: always
     depends_on:
@@ -17,3 +17,17 @@ services:
     environment:
       - SMARTCITY_URL=http://192.168.223.10
       - MONGO_URI=mongodb://mongodb:27017/
+
+  etl:
+    build:
+      context: .
+      dockerfile: etl/Dockerfile
+    container_name: smartcity_etl
+    restart: always
+    depends_on:
+      - mongodb
+    environment:
+      - MONGO_URI=mongodb://mongodb:27017/
+      - ETL_INTERVALO_SEG=300
+    volumes:
+      - ./data:/app/data

@@ -18,9 +18,9 @@ BILDUMAK = {
     "hiria":        ("/api/city.csv",        ["timestamp"]),
     "trafikoa": ("/api/traffic.csv", ["timestamp", "sensor_id"]),
     "oinezkoak": ("/api/pedestrians.csv", ["timestamp", "sensor_id"]),
-    "autobusak":    ("/api/buses.csv",       ["timestamp", "id"]),
-    "bizikletak":   ("/api/bikes.csv",       ["timestamp", "id"]),
-    "aparkalekuak": ("/api/parking.csv",     ["timestamp", "id"]),
+    "autobusak":    ("/api/buses.csv",       ["timestamp", "line_id"]),
+    "bizikletak":   ("/api/bikes.csv",       ["timestamp", "station_id"]),
+    "aparkalekuak": ("/api/parking.csv",     ["timestamp", "parking_id"]),
     "eguraldia": ("/api/weather.csv", ["time"]),
     "ekitaldiak":   ("/api/events.csv",      ["id"])
 }
@@ -65,8 +65,9 @@ def deskargatu_eta_gorde():
         except Exception as e:
             print(f"  - Errorea {izena} bilduman: {e}")
 
-# Begizta infinitua: 4 orduz behin exekutatu etengabe
+# Begizta infinitua: 5 minuturo (lehenetsita)
+INTERVALO_SEG = int(os.getenv("COLLECTOR_INTERVALO_SEG", "300"))
 while True:
     deskargatu_eta_gorde()
-    print("Hurrengo deskarga 15 minutu barru...")
-    time.sleep(15 * 60)
+    print("Hurrengo deskarga laster...")
+    time.sleep(INTERVALO_SEG)

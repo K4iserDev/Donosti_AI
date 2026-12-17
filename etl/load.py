@@ -21,6 +21,8 @@ DIR_PROCESSED = BASE_DATA / "processed"  # Capa Silver
 DIR_GOLD = BASE_DATA / "gold"            # Capa Gold
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://192.168.223.11:27017")
 DB_NAME = os.getenv("DB_NAME", "smartcity_donostia")
+MARGEN = pd.Timedelta(minutes=15)
+CONTEXTO = pd.Timedelta(days=7)
 
 
 def obtener_ultimo_timestamp(nombre_coleccion: str):
@@ -31,6 +33,35 @@ def obtener_ultimo_timestamp(nombre_coleccion: str):
         if ultimo and ultimo.get("timestamp") is not None:
             return pd.to_datetime(ultimo["timestamp"])
     return None
+
+
+def _leer_bronze(nombre: str, marca):
+    """Lee lo nuevo más 7 días de contexto, necesarios para percentiles e interpolación."""
+    desde = None if marca is None else marca - CONTEXTO
+    return cargar_coleccion(nombre, desde_timestamp=desde)
+
+
+def _solo_recientes(df: pd.DataFrame, marca) -> pd.DataFrame:
+    """Descarta el contexto antiguo y deja lo posterior a la marca (con margen)."""
+    if marca is None or df.empty:
+        return df
+    fechas = pd.to_datetime(df["timestamp"], format="mixed", errors="coerce")
+    return df[fechas >= marca - MARGEN].reset_index(drop=True)
+
+
+def _marca(nombre: str, incremental: bool):
+    """Última fecha procesada. None obliga a reprocesar todo."""
+    if not incremental or not (DIR_PROCESSED / f"{nombre}.parquet").exists():
+        return None
+    return obtener_ultimo_timestamp(f"{nombre}_garbia")
+
+
+def _hay_datos_nuevos(df: pd.DataFrame, marca) -> bool:
+    if df.empty:
+        return False
+    if marca is None:
+        return True
+    return pd.to_datetime(df["timestamp"], format="mixed", errors="coerce").max() > marca
 
 
 def _preparar_registros_bson(df: pd.DataFrame) -> list[dict]:
@@ -65,6 +96,7 @@ def guardar_mongo(
             for i in range(0, len(registros), batch_size):
                 col.insert_many(registros[i : i + batch_size], ordered=False)
         elif claves_upsert:
+            col.create_index([(k, ASCENDING) for k in claves_upsert])
             for i in range(0, len(registros), batch_size):
                 lote = registros[i : i + batch_size]
                 ops = [
@@ -146,35 +178,34 @@ def ejecutar_etl(incremental: bool = True, guardar_en_mongo: bool = True) -> dic
     ids_t = {s["id"] for s in katalogoa.get("trafikoa", [])}
     ids_p = {s["id"] for s in katalogoa.get("oinezkoak", [])}
 
-    # 1. WATERMARKS (solo si incremental=True)
-    margen = pd.Timedelta(minutes=15)
-    wm_t = (obtener_ultimo_timestamp("trafikoa_garbia") - margen) if incremental else None
-    wm_p = (obtener_ultimo_timestamp("oinezkoak_garbia") - margen) if incremental else None
-    wm_h = (obtener_ultimo_timestamp("hiria_garbia") - margen) if incremental else None
-
-    modo_txt = "INCREMENTAL" if (incremental and wm_t is not None) else "FULL-REFRESH (Osoa)"
-    print(f"\n  [ETL MODUA: {modo_txt}]")
-    if wm_t is not None:
-        print(f"  • Trafikoa watermark : {wm_t}")
-    if wm_p is not None:
-        print(f"  • Oinezkoak watermark: {wm_p}")
+    # 1. WATERMARKS (None = primera vez o reproceso completo)
+    wm_t = _marca("trafikoa", incremental)
+    wm_p = _marca("oinezkoak", incremental)
+    wm_h = _marca("hiria", incremental)
 
     # 2. EXTRACT (Bronze)
-    raw_t = cargar_coleccion("trafikoa", desde_timestamp=wm_t)
-    raw_p = cargar_coleccion("oinezkoak", desde_timestamp=wm_p)
-    raw_b = cargar_coleccion("buses")
-    raw_h = cargar_coleccion("hiria", desde_timestamp=wm_h)
-    raw_c = cargar_coleccion("eguraldia", desde_timestamp=wm_h)
+    raw_t = _leer_bronze("trafikoa", wm_t)
+    raw_p = _leer_bronze("oinezkoak", wm_p)
+    raw_h = _leer_bronze("hiria", wm_h)
 
-    # 3. DATA QUALITY AUDIT
-    warn_t, rej_t, kpis_t = auditar_calidad_trafico(raw_t, ids_t)
-    warn_p, rej_p, kpis_p = auditar_calidad_peatones(raw_p, ids_p)
+    if not any(_hay_datos_nuevos(df, wm) for df, wm in [(raw_t, wm_t), (raw_p, wm_p), (raw_h, wm_h)]):
+        print("  Ez dago erregistro berririk.")
+        return {}
 
-    # 4. TRANSFORM (Silver del lote nuevo)
-    df_t_nuevo = limpiar_trafico(raw_t)
-    df_p_nuevo = limpiar_peatones(raw_p)
+    raw_b = cargar_coleccion("autobusak")
+    raw_c = cargar_coleccion("eguraldia")
+
+    # 3. DATA QUALITY AUDIT (solo lo reciente)
+    nuevo_t = _solo_recientes(raw_t, wm_t)
+    nuevo_p = _solo_recientes(raw_p, wm_p)
+    warn_t, rej_t, kpis_t = auditar_calidad_trafico(nuevo_t, ids_t)
+    warn_p, rej_p, kpis_p = auditar_calidad_peatones(nuevo_p, ids_p)
+
+    # 4. TRANSFORM (se limpia con contexto y se recorta después)
+    df_t_nuevo = _solo_recientes(limpiar_trafico(raw_t), wm_t)
+    df_p_nuevo = _solo_recientes(limpiar_peatones(raw_p), wm_p)
     df_b_nuevo = limpiar_buses(raw_b)
-    df_h_nuevo = limpiar_hiria(raw_h, raw_c)
+    df_h_nuevo = _solo_recientes(limpiar_hiria(raw_h, raw_c), wm_h)
 
     # 5. LOAD SILVER (Parquet acumulado + Upsert incremental en MongoDB)
     es_inc_t = incremental and wm_t is not None
@@ -202,15 +233,17 @@ def ejecutar_etl(incremental: bool = True, guardar_en_mongo: bool = True) -> dic
                 df_h_nuevo, "hiria_garbia", ["timestamp"], reemplazar=not es_inc_h
             )
 
-        # Incidencias y KPIs siempre se añaden (append) sin borrar historial
-        for col_inc, df_inc in [
-            ("trafikoa_warnings", warn_t),
-            ("trafikoa_rejected", rej_t),
-            ("oinezkoak_warnings", warn_p),
-            ("oinezkoak_rejected", rej_p),
+        # Incidencias: upsert, para no repetirlas en cada ciclo
+        for col_inc, df_inc, motivo in [
+            ("trafikoa_warnings", warn_t, "motivo_warning"),
+            ("trafikoa_rejected", rej_t, "motivo_rechazo"),
+            ("oinezkoak_warnings", warn_p, "motivo_warning"),
+            ("oinezkoak_rejected", rej_p, "motivo_rechazo"),
         ]:
             if not df_inc.empty:
-                mongo_counts[col_inc] = guardar_mongo(df_inc, col_inc, reemplazar=False)
+                mongo_counts[col_inc] = guardar_mongo(
+                    df_inc, col_inc, ["sensor_id", "timestamp", motivo], reemplazar=False
+                )
 
         df_logs = pd.DataFrame([k for k in (kpis_t, kpis_p) if k])
         if not df_logs.empty:
@@ -226,16 +259,16 @@ def ejecutar_etl(incremental: bool = True, guardar_en_mongo: bool = True) -> dic
 
     elapsed = time.perf_counter() - t0
 
-    if not df_t_nuevo.empty or not df_p_nuevo.empty:
+    if not df_t_nuevo.empty and not df_p_nuevo.empty:
         inprimatu_etl_laburpena(
             df_t_nuevo,
             df_p_nuevo,
-            errenkada_gordinak_t=len(raw_t),
-            errenkada_gordinak_p=len(raw_p),
+            errenkada_gordinak_t=len(nuevo_t),
+            errenkada_gordinak_p=len(nuevo_p),
             denbora_seg=elapsed,
         )
     else:
-        print(f"  Ez dago erregistro berririk ({elapsed:.2f} s).\n")
+        print(f"  ETL amaituta ({elapsed:.2f} s).\n")
 
     if mongo_counts:
         print(f"  MongoDB eguneratuta ({DB_NAME}):")

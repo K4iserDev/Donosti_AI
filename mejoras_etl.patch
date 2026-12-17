@@ -1,0 +1,387 @@
+diff --git a/collector/collector.py b/collector/collector.py
+index 85939d3..a5aee56 100644
+--- a/collector/collector.py
++++ b/collector/collector.py
+@@ -18,9 +18,9 @@ BILDUMAK = {
+     "hiria":        ("/api/city.csv",        ["timestamp"]),
+     "trafikoa": ("/api/traffic.csv", ["timestamp", "sensor_id"]),
+     "oinezkoak": ("/api/pedestrians.csv", ["timestamp", "sensor_id"]),
+-    "autobusak":    ("/api/buses.csv",       ["timestamp", "id"]),
+-    "bizikletak":   ("/api/bikes.csv",       ["timestamp", "id"]),
+-    "aparkalekuak": ("/api/parking.csv",     ["timestamp", "id"]),
++    "autobusak":    ("/api/buses.csv",       ["timestamp", "line_id"]),
++    "bizikletak":   ("/api/bikes.csv",       ["timestamp", "station_id"]),
++    "aparkalekuak": ("/api/parking.csv",     ["timestamp", "parking_id"]),
+     "eguraldia": ("/api/weather.csv", ["time"]),
+     "ekitaldiak":   ("/api/events.csv",      ["id"])
+ }
+@@ -65,8 +65,9 @@ def deskargatu_eta_gorde():
+         except Exception as e:
+             print(f"  - Errorea {izena} bilduman: {e}")
+ 
+-# Begizta infinitua: 4 orduz behin exekutatu etengabe
++# Begizta infinitua: 5 minuturo (lehenetsita)
++INTERVALO_SEG = int(os.getenv("COLLECTOR_INTERVALO_SEG", "300"))
+ while True:
+     deskargatu_eta_gorde()
+-    print("Hurrengo deskarga 15 minutu barru...")
+-    time.sleep(15 * 60)
++    print("Hurrengo deskarga laster...")
++    time.sleep(INTERVALO_SEG)
+diff --git a/collector/deskarga_osoa.py b/collector/deskarga_osoa.py
+index 91eea09..20d3f39 100644
+--- a/collector/deskarga_osoa.py
++++ b/collector/deskarga_osoa.py
+@@ -20,9 +20,9 @@ BILDUMAK = {
+     "hiria":        ("/api/city.csv",        ["timestamp"]),
+     "trafikoa":     ("/api/traffic.csv",     ["timestamp", "sensor_id"]),
+     "oinezkoak":  ("/api/pedestrians.csv", ["timestamp", "sensor_id"]),
+-    "autobusak":    ("/api/buses.csv",       ["timestamp", "id"]),
+-    "bizikletak":   ("/api/bikes.csv",       ["timestamp", "id"]),
+-    "aparkalekuak": ("/api/parking.csv",     ["timestamp", "id"]),
++    "autobusak":    ("/api/buses.csv",       ["timestamp", "line_id"]),
++    "bizikletak":   ("/api/bikes.csv",       ["timestamp", "station_id"]),
++    "aparkalekuak": ("/api/parking.csv",     ["timestamp", "parking_id"]),
+     "eguraldia":    ("/api/weather.csv",     ["time"]),
+     "ekitaldiak":   ("/api/events.csv",      ["id"]),
+ }
+diff --git a/docker-compose.yml b/docker-compose.yml
+index bad770a..7a0bb82 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -9,7 +9,7 @@ services:
+       - ../datos/mongo:/data/db
+ 
+   collector:
+-    build: .
++    build: ./collector
+     container_name: smartcity_collector
+     restart: always
+     depends_on:
+@@ -17,3 +17,17 @@ services:
+     environment:
+       - SMARTCITY_URL=http://192.168.223.10
+       - MONGO_URI=mongodb://mongodb:27017/
++
++  etl:
++    build:
++      context: .
++      dockerfile: etl/Dockerfile
++    container_name: smartcity_etl
++    restart: always
++    depends_on:
++      - mongodb
++    environment:
++      - MONGO_URI=mongodb://mongodb:27017/
++      - ETL_INTERVALO_SEG=300
++    volumes:
++      - ./data:/app/data
+diff --git a/etl/Dockerfile b/etl/Dockerfile
+new file mode 100644
+index 0000000..e4cdb05
+--- /dev/null
++++ b/etl/Dockerfile
+@@ -0,0 +1,6 @@
++FROM python:3.11-slim
++WORKDIR /app
++RUN pip install --no-cache-dir pandas numpy pyarrow pymongo pyyaml
++COPY etl/ etl/
++COPY config/ config/
++CMD ["python", "-u", "-m", "etl.pipeline"]
+diff --git a/etl/extract.py b/etl/extract.py
+index 361417b..a23e3e8 100644
+--- a/etl/extract.py
++++ b/etl/extract.py
+@@ -1,90 +1,20 @@
++# etl/extract.py
++"""Lectura de las colecciones Bronze de MongoDB."""
+ import os
+-import time
+-from datetime import datetime
++
+ import pandas as pd
+ from pymongo import MongoClient
+ 
+ MONGO_URI = os.getenv("MONGO_URI", "mongodb://192.168.223.11:27017")
+-DB_NAME = "smartcity_donostia"
+-
+-
+-def _norm_ts(val) -> str:
+-    if val is None:
+-        return ""
+-    dt = pd.to_datetime(val, format="mixed", errors="coerce")
+-    if pd.isna(dt):
+-        return str(val).strip()
+-    return dt.strftime("%Y-%m-%d %H:%M:%S")
+-
+-
+-def obtener_nuevos_en_mongo(col, claves_vistas: set, tiene_sensor: bool = True):
+-    proyeccion = {"_id": 0, "timestamp": 1}
+-    if tiene_sensor:
+-        proyeccion["sensor_id"] = 1
+-
+-    docs = list(col.find({}, proyeccion))
+-    nuevas_claves = set()
+-    claves_actuales = set()
+-
+-    for d in docs:
+-        ts = _norm_ts(d.get("timestamp"))
+-        if not ts:
+-            continue
+-        clave = (str(d.get("sensor_id", "")).strip(), ts) if tiene_sensor else (ts,)
+-        claves_actuales.add(clave)
+-        if clave not in claves_vistas:
+-            nuevas_claves.add(clave)
+-
+-    if not nuevas_claves:
+-        return [], claves_actuales
+-
+-    # Traer documentos completos y filtrar exactamente por clave normalizada
+-    todos = list(col.find({}, {"_id": 0}))
+-    nuevos_docs = []
+-    for doc in todos:
+-        ts = _norm_ts(doc.get("timestamp"))
+-        clave = (str(doc.get("sensor_id", "")).strip(), ts) if tiene_sensor else (ts,)
+-        if clave in nuevas_claves:
+-            nuevos_docs.append(doc)
+-
+-    return nuevos_docs, claves_actuales
+-
+-
+-def guardar_en_mongo_si_hay_nuevos(db, lote: dict[str, list[dict]]):
+-    for col_base, docs in lote.items():
+-        if docs:
+-            destino = db[f"{col_base}_nuevos"]
+-            destino.insert_many(docs, ordered=False)
+-            print(f"  -> Guardados {len(docs)} documentos en '{col_base}_nuevos'")
+-
+-
+-def vigilar_mongodb(intervalo_seg: int = 10, on_nuevos=None):
+-    client = MongoClient(MONGO_URI)
+-    db = client[DB_NAME]
+-
+-    _, claves_t = obtener_nuevos_en_mongo(db["trafikoa"], set(), tiene_sensor=True)
+-    _, claves_p = obtener_nuevos_en_mongo(db["oinezkoak"], set(), tiene_sensor=True)
+-    _, claves_h = obtener_nuevos_en_mongo(db["hiria"], set(), tiene_sensor=False)
+-
+-    print(f"[{datetime.now():%H:%M:%S}] Extract escuchando MongoDB cada {intervalo_seg}s...")
+-
+-    while True:
+-        nuevos_t, claves_t = obtener_nuevos_en_mongo(db["trafikoa"], claves_t, tiene_sensor=True)
+-        nuevos_p, claves_p = obtener_nuevos_en_mongo(db["oinezkoak"], claves_p, tiene_sensor=True)
+-        nuevos_h, claves_h = obtener_nuevos_en_mongo(db["hiria"], claves_h, tiene_sensor=False)
+-
+-        total_nuevos = len(nuevos_t) + len(nuevos_p) + len(nuevos_h)
+-
+-        if total_nuevos > 0:
+-            print(
+-                f"[{datetime.now():%H:%M:%S}] Datos nuevos -> "
+-                f"trafikoa: {len(nuevos_t)}, oinezkoak: {len(nuevos_p)}, hiria: {len(nuevos_h)}"
+-            )
+-            if callable(on_nuevos):
+-                on_nuevos(db, {"trafikoa": nuevos_t, "oinezkoak": nuevos_p, "hiria": nuevos_h})
+-
+-        time.sleep(intervalo_seg)
+-
+-
+-if __name__ == "__main__":
+-    vigilar_mongodb(intervalo_seg=10, on_nuevos=guardar_en_mongo_si_hay_nuevos)
+\ No newline at end of file
++DB_NAME = os.getenv("DB_NAME", "smartcity_donostia")
++
++
++def cargar_coleccion(nombre_coleccion: str, desde_timestamp=None) -> pd.DataFrame:
++    """Devuelve la colección entera, o solo desde una fecha si se indica."""
++    filtro = {}
++    if desde_timestamp is not None:
++        # En Bronze la fecha está guardada como texto ISO (2026-01-07T10:30:00)
++        filtro["timestamp"] = {"$gte": desde_timestamp.strftime("%Y-%m-%dT%H:%M:%S")}
++    with MongoClient(MONGO_URI) as client:
++        cursor = client[DB_NAME][nombre_coleccion].find(filtro, {"_id": 0})
++        return pd.DataFrame(list(cursor))
+diff --git a/etl/load.py b/etl/load.py
+index 5336378..0ff4b85 100644
+--- a/etl/load.py
++++ b/etl/load.py
+@@ -21,6 +21,8 @@ DIR_PROCESSED = BASE_DATA / "processed"  # Capa Silver
+ DIR_GOLD = BASE_DATA / "gold"            # Capa Gold
+ MONGO_URI = os.getenv("MONGO_URI", "mongodb://192.168.223.11:27017")
+ DB_NAME = os.getenv("DB_NAME", "smartcity_donostia")
++MARGEN = pd.Timedelta(minutes=15)
++CONTEXTO = pd.Timedelta(days=7)
+ 
+ 
+ def obtener_ultimo_timestamp(nombre_coleccion: str):
+@@ -33,6 +35,35 @@ def obtener_ultimo_timestamp(nombre_coleccion: str):
+     return None
+ 
+ 
++def _leer_bronze(nombre: str, marca):
++    """Lee lo nuevo más 7 días de contexto, necesarios para percentiles e interpolación."""
++    desde = None if marca is None else marca - CONTEXTO
++    return cargar_coleccion(nombre, desde_timestamp=desde)
++
++
++def _solo_recientes(df: pd.DataFrame, marca) -> pd.DataFrame:
++    """Descarta el contexto antiguo y deja lo posterior a la marca (con margen)."""
++    if marca is None or df.empty:
++        return df
++    fechas = pd.to_datetime(df["timestamp"], format="mixed", errors="coerce")
++    return df[fechas >= marca - MARGEN].reset_index(drop=True)
++
++
++def _marca(nombre: str, incremental: bool):
++    """Última fecha procesada. None obliga a reprocesar todo."""
++    if not incremental or not (DIR_PROCESSED / f"{nombre}.parquet").exists():
++        return None
++    return obtener_ultimo_timestamp(f"{nombre}_garbia")
++
++
++def _hay_datos_nuevos(df: pd.DataFrame, marca) -> bool:
++    if df.empty:
++        return False
++    if marca is None:
++        return True
++    return pd.to_datetime(df["timestamp"], format="mixed", errors="coerce").max() > marca
++
++
+ def _preparar_registros_bson(df: pd.DataFrame) -> list[dict]:
+     df_mongo = df.copy()
+     for col in df_mongo.select_dtypes(include=["datetimetz", "datetime64[ns]", "datetime"]).columns:
+@@ -146,35 +177,34 @@ def ejecutar_etl(incremental: bool = True, guardar_en_mongo: bool = True) -> dic
+     ids_t = {s["id"] for s in katalogoa.get("trafikoa", [])}
+     ids_p = {s["id"] for s in katalogoa.get("oinezkoak", [])}
+ 
+-    # 1. WATERMARKS (solo si incremental=True)
+-    margen = pd.Timedelta(minutes=15)
+-    wm_t = (obtener_ultimo_timestamp("trafikoa_garbia") - margen) if incremental else None
+-    wm_p = (obtener_ultimo_timestamp("oinezkoak_garbia") - margen) if incremental else None
+-    wm_h = (obtener_ultimo_timestamp("hiria_garbia") - margen) if incremental else None
+-
+-    modo_txt = "INCREMENTAL" if (incremental and wm_t is not None) else "FULL-REFRESH (Osoa)"
+-    print(f"\n  [ETL MODUA: {modo_txt}]")
+-    if wm_t is not None:
+-        print(f"  • Trafikoa watermark : {wm_t}")
+-    if wm_p is not None:
+-        print(f"  • Oinezkoak watermark: {wm_p}")
++    # 1. WATERMARKS (None = primera vez o reproceso completo)
++    wm_t = _marca("trafikoa", incremental)
++    wm_p = _marca("oinezkoak", incremental)
++    wm_h = _marca("hiria", incremental)
+ 
+     # 2. EXTRACT (Bronze)
+-    raw_t = cargar_coleccion("trafikoa", desde_timestamp=wm_t)
+-    raw_p = cargar_coleccion("oinezkoak", desde_timestamp=wm_p)
+-    raw_b = cargar_coleccion("buses")
+-    raw_h = cargar_coleccion("hiria", desde_timestamp=wm_h)
+-    raw_c = cargar_coleccion("eguraldia", desde_timestamp=wm_h)
+-
+-    # 3. DATA QUALITY AUDIT
+-    warn_t, rej_t, kpis_t = auditar_calidad_trafico(raw_t, ids_t)
+-    warn_p, rej_p, kpis_p = auditar_calidad_peatones(raw_p, ids_p)
+-
+-    # 4. TRANSFORM (Silver del lote nuevo)
+-    df_t_nuevo = limpiar_trafico(raw_t)
+-    df_p_nuevo = limpiar_peatones(raw_p)
++    raw_t = _leer_bronze("trafikoa", wm_t)
++    raw_p = _leer_bronze("oinezkoak", wm_p)
++    raw_h = _leer_bronze("hiria", wm_h)
++
++    if not any(_hay_datos_nuevos(df, wm) for df, wm in [(raw_t, wm_t), (raw_p, wm_p), (raw_h, wm_h)]):
++        print("  Ez dago erregistro berririk.")
++        return {}
++
++    raw_b = cargar_coleccion("autobusak")
++    raw_c = cargar_coleccion("eguraldia")
++
++    # 3. DATA QUALITY AUDIT (solo lo reciente)
++    nuevo_t = _solo_recientes(raw_t, wm_t)
++    nuevo_p = _solo_recientes(raw_p, wm_p)
++    warn_t, rej_t, kpis_t = auditar_calidad_trafico(nuevo_t, ids_t)
++    warn_p, rej_p, kpis_p = auditar_calidad_peatones(nuevo_p, ids_p)
++
++    # 4. TRANSFORM (se limpia con contexto y se recorta después)
++    df_t_nuevo = _solo_recientes(limpiar_trafico(raw_t), wm_t)
++    df_p_nuevo = _solo_recientes(limpiar_peatones(raw_p), wm_p)
+     df_b_nuevo = limpiar_buses(raw_b)
+-    df_h_nuevo = limpiar_hiria(raw_h, raw_c)
++    df_h_nuevo = _solo_recientes(limpiar_hiria(raw_h, raw_c), wm_h)
+ 
+     # 5. LOAD SILVER (Parquet acumulado + Upsert incremental en MongoDB)
+     es_inc_t = incremental and wm_t is not None
+@@ -202,15 +232,17 @@ def ejecutar_etl(incremental: bool = True, guardar_en_mongo: bool = True) -> dic
+                 df_h_nuevo, "hiria_garbia", ["timestamp"], reemplazar=not es_inc_h
+             )
+ 
+-        # Incidencias y KPIs siempre se añaden (append) sin borrar historial
+-        for col_inc, df_inc in [
+-            ("trafikoa_warnings", warn_t),
+-            ("trafikoa_rejected", rej_t),
+-            ("oinezkoak_warnings", warn_p),
+-            ("oinezkoak_rejected", rej_p),
++        # Incidencias: upsert, para no repetirlas en cada ciclo
++        for col_inc, df_inc, motivo in [
++            ("trafikoa_warnings", warn_t, "motivo_warning"),
++            ("trafikoa_rejected", rej_t, "motivo_rechazo"),
++            ("oinezkoak_warnings", warn_p, "motivo_warning"),
++            ("oinezkoak_rejected", rej_p, "motivo_rechazo"),
+         ]:
+             if not df_inc.empty:
+-                mongo_counts[col_inc] = guardar_mongo(df_inc, col_inc, reemplazar=False)
++                mongo_counts[col_inc] = guardar_mongo(
++                    df_inc, col_inc, ["sensor_id", "timestamp", motivo], reemplazar=False
++                )
+ 
+         df_logs = pd.DataFrame([k for k in (kpis_t, kpis_p) if k])
+         if not df_logs.empty:
+@@ -226,16 +258,16 @@ def ejecutar_etl(incremental: bool = True, guardar_en_mongo: bool = True) -> dic
+ 
+     elapsed = time.perf_counter() - t0
+ 
+-    if not df_t_nuevo.empty or not df_p_nuevo.empty:
++    if not df_t_nuevo.empty and not df_p_nuevo.empty:
+         inprimatu_etl_laburpena(
+             df_t_nuevo,
+             df_p_nuevo,
+-            errenkada_gordinak_t=len(raw_t),
+-            errenkada_gordinak_p=len(raw_p),
++            errenkada_gordinak_t=len(nuevo_t),
++            errenkada_gordinak_p=len(nuevo_p),
+             denbora_seg=elapsed,
+         )
+     else:
+-        print(f"  Ez dago erregistro berririk ({elapsed:.2f} s).\n")
++        print(f"  ETL amaituta ({elapsed:.2f} s).\n")
+ 
+     if mongo_counts:
+         print(f"  MongoDB eguneratuta ({DB_NAME}):")
+diff --git a/etl/pipeline.py b/etl/pipeline.py
+new file mode 100644
+index 0000000..f481c47
+--- /dev/null
++++ b/etl/pipeline.py
+@@ -0,0 +1,24 @@
++# etl/pipeline.py
++"""Ejecuta el ETL en bucle, sin intervención manual."""
++import logging
++import os
++import time
++
++from etl.load import ejecutar_etl
++
++INTERVALO_SEG = int(os.getenv("ETL_INTERVALO_SEG", "300"))
++
++
++def main():
++    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
++    while True:
++        try:
++            ejecutar_etl(incremental=True, guardar_en_mongo=True)
++        except Exception:
++            # Un fallo puntual (Mongo caído, dato raro) no detiene el proceso
++            logging.exception("El ETL ha fallado; se reintenta en %s s", INTERVALO_SEG)
++        time.sleep(INTERVALO_SEG)
++
++
++if __name__ == "__main__":
++    main()
