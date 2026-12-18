@@ -25,3 +25,9 @@ __pycache__/
 # Sistema operativo
 .DS_Store
 Thumbs.db
+
+# Ignorar todos los CSV dentro de data/
+data/**/*.csv
+
+# O si quieres ignorar toda la carpeta de datos/bronce (ajusta el nombre exacto):
+data/bronze/
