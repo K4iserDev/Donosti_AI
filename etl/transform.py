@@ -354,7 +354,7 @@ def inprimatu_etl_laburpena(
 
 
 if __name__ == "__main__":
-    from etl.extract import cargar_coleccion
+    from etl.export import cargar_coleccion
 
     t0 = time.perf_counter()
     gordina_t = cargar_coleccion("trafikoa")

@@ -5,7 +5,7 @@ from pathlib import Path
 import pandas as pd
 from pymongo import ASCENDING, MongoClient, UpdateOne
 
-from etl.extract import cargar_coleccion
+from etl.export import cargar_coleccion
 from etl.kalitatea import auditar_calidad_peatones, auditar_calidad_trafico
 from etl.transform import (
     inprimatu_etl_laburpena,

@@ -135,7 +135,7 @@ def auditar_calidad_peatones(
 
 
 if __name__ == "__main__":
-    from etl.extract import cargar_coleccion
+    from etl.export import cargar_coleccion
     from etl.transform import kargatu_sentsore_katalogoa
 
     katalogoa = kargatu_sentsore_katalogoa()
