@@ -1,0 +1,162 @@
+datos_hasta: '2026-05-15'
+sensores:
+  S28:
+    vel_libre: 43.4
+    vel_mediana: 38.0
+    p75_count: 29.0
+  S32:
+    vel_libre: 45.9
+    vel_mediana: 42.8
+    p75_count: 32.0
+  S34:
+    vel_libre: 45.1
+    vel_mediana: 38.5
+    p75_count: 32.0
+  S36:
+    vel_libre: 43.2
+    vel_mediana: 28.5
+    p75_count: 35.0
+  S43:
+    vel_libre: 46.5
+    vel_mediana: 43.3
+    p75_count: 26.0
+  S44:
+    vel_libre: 46.2
+    vel_mediana: 42.9
+    p75_count: 40.0
+  S46:
+    vel_libre: 47.0
+    vel_mediana: 44.2
+    p75_count: 21.0
+  S47:
+    vel_libre: 46.2
+    vel_mediana: 42.9
+    p75_count: 49.0
+  S48:
+    vel_libre: 30.3
+    vel_mediana: 29.9
+    p75_count: 1.0
+  S49:
+    vel_libre: 46.4
+    vel_mediana: 42.8
+    p75_count: 20.0
+  S50:
+    vel_libre: 46.9
+    vel_mediana: 43.2
+    p75_count: 22.0
+  S51:
+    vel_libre: 45.1
+    vel_mediana: 39.1
+    p75_count: 24.0
+  S53:
+    vel_libre: 47.2
+    vel_mediana: 47.0
+    p75_count: 7.0
+  S54:
+    vel_libre: 46.52
+    vel_mediana: 44.8
+    p75_count: 23.0
+  S55:
+    vel_libre: 45.9
+    vel_mediana: 40.9
+    p75_count: 25.0
+  S57:
+    vel_libre: 47.7
+    vel_mediana: 45.6
+    p75_count: 5.0
+  S58:
+    vel_libre: 47.7
+    vel_mediana: 45.7
+    p75_count: 8.0
+  S59:
+    vel_libre: 30.33
+    vel_mediana: 30.1
+    p75_count: 1.0
+  S60:
+    vel_libre: 46.9
+    vel_mediana: 44.0
+    p75_count: 25.0
+  S62:
+    vel_libre: 47.6
+    vel_mediana: 45.8
+    p75_count: 11.0
+  S63:
+    vel_libre: 45.0
+    vel_mediana: 37.0
+    p75_count: 33.0
+  S64:
+    vel_libre: 45.0
+    vel_mediana: 37.5
+    p75_count: 58.0
+  S65:
+    vel_libre: 45.8
+    vel_mediana: 38.4
+    p75_count: 31.0
+  S66:
+    vel_libre: 45.6
+    vel_mediana: 36.6
+    p75_count: 49.0
+  S67:
+    vel_libre: 43.8
+    vel_mediana: 31.9
+    p75_count: 81.0
+  S68:
+    vel_libre: 28.6
+    vel_mediana: 27.1
+    p75_count: 35.0
+  S69:
+    vel_libre: 28.2
+    vel_mediana: 24.2
+    p75_count: 37.0
+  S71:
+    vel_libre: 28.1
+    vel_mediana: 25.2
+    p75_count: 21.0
+  S72:
+    vel_libre: 39.5
+    vel_mediana: 37.5
+    p75_count: 28.0
+  S73:
+    vel_libre: 46.8
+    vel_mediana: 43.7
+    p75_count: 26.0
+  S77:
+    vel_libre: 46.4
+    vel_mediana: 42.6
+    p75_count: 24.0
+  S78:
+    vel_libre: 47.7
+    vel_mediana: 45.1
+    p75_count: 8.0
+  S79:
+    vel_libre: 47.68
+    vel_mediana: 44.8
+    p75_count: 7.0
+  S80:
+    vel_libre: 39.4
+    vel_mediana: 32.3
+    p75_count: 12.0
+  S82:
+    vel_libre: 56.9
+    vel_mediana: 51.9
+    p75_count: 17.0
+  S84:
+    vel_libre: 46.4
+    vel_mediana: 42.8
+    p75_count: 17.0
+  S86:
+    vel_libre: 46.1
+    vel_mediana: 43.5
+    p75_count: 40.0
+  S87:
+    vel_libre: 46.1
+    vel_mediana: 41.2
+    p75_count: 47.0
+  S89:
+    vel_libre: 29.44
+    vel_mediana: 27.6
+    p75_count: 7.0
+  S90:
+    vel_libre: 46.1
+    vel_mediana: 39.2
+    p75_count: 21.0

@@ -13,14 +13,17 @@ REF_X, REF_Z = 222.0, -296.0
 def estimar_zona(x: float, z: float) -> str:
     if pd.isna(x) or pd.isna(z):
         return "Koordenaturik gabe"
+    # Primero este y oeste: si no, todo lo que está al sur acababa en Amara
+    if x > 1800:
+        return "Ekialdea / Intxaurrondo"
+    if x > 900:
+        return "Gros / Egia"
+    if x < -700:
+        return "Antigua / Ibaeta"
     if z > 1200:
         return "Amara Hegoaldea / Anoeta"
     if z > 300:
         return "Amara / Loiolako Erriberak"
-    if x > 900:
-        return "Gros / Egia"
-    if x < -700:
-        return "Antigua / Ondarreta"
     if z < -500:
         return "Alde Zaharra / Bulebarra"
     return "Erdialdea / Askatasunaren Hirib."

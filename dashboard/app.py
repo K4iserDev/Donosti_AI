@@ -116,8 +116,9 @@ def incidencias() -> pd.DataFrame:
     """Resumen de rechazos y avisos del ETL."""
     db = get_db()
     filas = []
-    for col, campo in [("trafikoa_rejected", "motivo_rechazo"), ("trafikoa_warnings", "motivo_warning"),
-                       ("oinezkoak_rejected", "motivo_rechazo"), ("oinezkoak_warnings", "motivo_warning")]:
+    for col, campo in [(f"{c}_{tipo}", campo)
+                       for c in ["trafikoa", "oinezkoak", "autobusak", "bizikletak", "aparkalekuak", "hiria"]
+                       for tipo, campo in [("rejected", "motivo_rechazo"), ("warnings", "motivo_warning")]]:
         for g in db[col].aggregate([{"$group": {"_id": f"${campo}", "n": {"$sum": 1}}}]):
             filas.append({"coleccion": col, "motivo": g["_id"], "registros": g["n"]})
     return pd.DataFrame(filas)

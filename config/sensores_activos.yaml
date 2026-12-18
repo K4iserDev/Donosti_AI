@@ -142,27 +142,27 @@ trafikoa:
   z: 31.0
 - id: S72
   nombre: Egia Kalea
-  barrio: Amara / Loiolako Erriberak
+  barrio: Gros / Egia
   x: 948.0
   z: 366.0
 - id: S73
   nombre: Pio Baroja <-
-  barrio: Amara / Loiolako Erriberak
+  barrio: Antigua / Ibaeta
   x: -1415.0
   z: 521.0
 - id: S77
   nombre: Pio Baroja 2 <-
-  barrio: Amara / Loiolako Erriberak
+  barrio: Antigua / Ibaeta
   x: -1098.0
   z: 922.0
 - id: S78
   nombre: Pio Baroja ->
-  barrio: Amara / Loiolako Erriberak
+  barrio: Antigua / Ibaeta
   x: -1410.0
   z: 515.0
 - id: S79
   nombre: pio Baroja 2
-  barrio: Amara / Loiolako Erriberak
+  barrio: Antigua / Ibaeta
   x: -1088.0
   z: 917.0
 - id: S80
@@ -172,12 +172,12 @@ trafikoa:
   z: -246.0
 - id: S82
   nombre: Acceso Oeste / Ibaeta
-  barrio: Amara Hegoaldea / Anoeta
+  barrio: Antigua / Ibaeta
   x: -2004.0
   z: 1553.0
 - id: S84
   nombre: Acceso Este / Intxaurrondo
-  barrio: Gros / Egia
+  barrio: Ekialdea / Intxaurrondo
   x: 2603.0
   z: -333.0
 - id: S86
@@ -192,7 +192,7 @@ trafikoa:
   z: 1265.0
 - id: S89
   nombre: Arteria L5 (2316, 1667)
-  barrio: Amara Hegoaldea / Anoeta
+  barrio: Ekialdea / Intxaurrondo
   x: 2320.0
   z: 1664.0
 - id: S90
@@ -263,12 +263,12 @@ oinezkoak:
   z: -19.0
 - id: P14
   nombre: P Pio Baroja <-
-  barrio: Amara / Loiolako Erriberak
+  barrio: Antigua / Ibaeta
   x: -1415.0
   z: 521.0
 - id: P15
   nombre: P Egia Kalea
-  barrio: Amara / Loiolako Erriberak
+  barrio: Gros / Egia
   x: 948.0
   z: 366.0
 - id: P16
@@ -283,7 +283,7 @@ oinezkoak:
   z: -147.0
 - id: P18
   nombre: P Pio Baroja 2 <-
-  barrio: Amara / Loiolako Erriberak
+  barrio: Antigua / Ibaeta
   x: -1098.0
   z: 922.0
 - id: P19

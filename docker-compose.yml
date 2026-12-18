@@ -50,3 +50,18 @@ services:
     environment:
       - MONGO_URI=mongodb://mongodb:27017/
       - SMARTCITY_URL=http://192.168.223.10
+
+  backup:
+    image: mongo:7
+    container_name: smartcity_backup
+    restart: always
+    init: true
+    depends_on:
+      - mongodb
+    environment:
+      - DIAS=7
+    volumes:
+      - ./scripts/backup.sh:/backup.sh:ro
+      - ../datos/backups:/backups
+      - ./data/bronze_raw:/bronze_raw
+    entrypoint: ["bash", "/backup.sh"]

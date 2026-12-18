@@ -92,7 +92,50 @@ Accede al directorio:
 cd Donosti_AI
 ```
 
-> **Nota:** Los comandos de instalación y ejecución específicos dependerán de las dependencias y los puntos de entrada definidos en cada módulo. Consulta la documentación de `docs/` y los archivos de configuración antes de iniciar los servicios.
+Arranca todo (necesita Docker y acceso a la red del simulador):
+
+```bash
+docker compose up -d --build
+```
+
+El dashboard queda en `http://localhost:8501`.
+
+## 🗄️ Flujo de datos
+
+| Capa | Dónde | Contenido |
+|---|---|---|
+| Bronze | MongoDB (`trafikoa`, `autobusak`...) | Datos tal como llegan de la API |
+| Silver | MongoDB (`*_garbia`) y `data/processed/` | Datos limpios |
+| Gold | MongoDB (`gold_*`) y `data/gold/` | Medias por zona, día y hora |
+| Calidad | MongoDB (`*_warnings`, `*_rejected`, `etl_quality_logs`) | Problemas detectados |
+
+El collector y el ETL se ejecutan cada 60 segundos. Las bicis se publican cada 15 minutos; el resto, cada 5.
+
+**Reprocesar el histórico** (tras cambiar la limpieza o el catálogo de sensores):
+
+```bash
+docker compose stop etl
+docker compose build etl
+docker compose run --rm etl python -u -m etl.reprocesar
+docker compose up -d etl
+```
+
+**Copias de seguridad:** el servicio `backup` guarda una al día en `../datos/backups` y conserva 7 días.
+
+```bash
+# Hacer una copia ahora
+docker compose exec backup bash /backup.sh once
+# Restaurar en una base aparte, sin tocar la actual
+docker compose exec backup mongorestore --host mongodb --gzip --archive=/backups/ARCHIVO.gz \
+  --nsFrom='smartcity_donostia.*' --nsTo='prueba_restauracion.*'
+```
+
+**Tests:**
+
+```bash
+pip install -r requirements.txt pytest
+python -m pytest tests
+```
 
 ## 📁 Estructura del repositorio
 

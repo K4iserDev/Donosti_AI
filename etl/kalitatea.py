@@ -3,6 +3,82 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
+from etl.transform import RANGOS_BUSES, MAX_VELOCIDAD
+
+# Reglas del resto de fuentes: claves y (mínimo, máximo) por columna.
+# El máximo puede depender de otra columna de la misma fila.
+REGLAS = {
+    "autobusak": (["line_id", "timestamp"], {
+        **RANGOS_BUSES,
+        "passengers": (0, lambda d: d["capacity"]),
+        "buses": (0, lambda d: d["fleet"]),
+        "full_buses": (0, lambda d: d["fleet"]),
+    }),
+    "aparkalekuak": (["parking_id", "timestamp"], {
+        "capacity": (1, np.inf),
+        "occupied": (0, lambda d: d["capacity"] * 1.1),
+        "free": (0, lambda d: d["capacity"]),
+    }),
+    "bizikletak": (["station_id", "timestamp"], {
+        "capacity": (1, np.inf),
+        "bikes": (0, lambda d: d["capacity"] * 1.1),
+        "free_docks": (0, lambda d: d["capacity"]),
+        "takes": (0, 500),
+        "returns": (0, 500),
+    }),
+    "hiria": (["timestamp"], {
+        "avg_speed_kmh": (0, MAX_VELOCIDAD),
+        **{c: (0, np.inf) for c in ["cars", "stopped", "delay_min", "trips_done", "trips_lost", "buses",
+                                    "bus_passengers", "bus_waiting", "bus_unserved", "parkings_full"]},
+    }),
+}
+
+
+def auditar_calidad(df_raw: pd.DataFrame, dataset: str) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Audita buses, parkings, bicis o ciudad y devuelve (df_warnings, df_rejected, kpis)."""
+    total = len(df_raw)
+    if total == 0:
+        return pd.DataFrame(), pd.DataFrame(), {}
+
+    claves, rangos = REGLAS[dataset]
+    df = df_raw.reset_index(drop=True)
+    fecha = pd.to_datetime(df["timestamp"], format="mixed", errors="coerce")
+    ids = [c for c in claves if c != "timestamp"]
+
+    nulo = df[ids].isna().any(axis=1) | fecha.isna()
+    duplicado = df[ids].assign(_f=fecha).duplicated()
+    motivo = np.select([nulo, duplicado], ["NULL_O_FORMATO_INVALIDO", "DUPLICADO"], default="")
+    rechazado = motivo != ""
+    columnas = [c for c in [*claves, *rangos] if c in df.columns]
+    df_rejected = df.loc[rechazado, columnas].assign(motivo_rechazo=motivo[rechazado])
+
+    num = df.reindex(columns=list(rangos)).apply(pd.to_numeric, errors="coerce")
+    fallos = pd.Series("", index=df.index)
+    for col, (minimo, maximo) in rangos.items():
+        tope = maximo(num) if callable(maximo) else maximo
+        # Los huecos no son fallos de rango: se cuentan en completeness_pct
+        malo = (num[col] < minimo) | (num[col] > tope)
+        fallos = fallos.where(~malo, fallos + " " + col)
+    aviso = (fallos != "") & ~rechazado
+    df_warnings = df.loc[aviso, columnas].assign(motivo_warning="FUERA_DE_RANGO:" + fallos[aviso])
+
+    presentes = [c for c in rangos if c in df.columns]
+    n_rej, n_warn = int(rechazado.sum()), int(aviso.sum())
+    kpis = {
+        "dataset": dataset,
+        "fecha_ejecucion": datetime.now(timezone.utc),
+        "total_bruto": total,
+        "validos": total - n_rej - n_warn,
+        "warnings": n_warn,
+        "rechazados": n_rej,
+        "completeness_pct": round(float(num[presentes].notna().mean().mean()) * 100, 2) if presentes else 0.0,
+        "uniqueness_pct": round((1 - duplicado.mean()) * 100, 2),
+        "validity_pct": round((total - n_rej) / total * 100, 2),
+        "error_rate_pct": round(n_rej / total * 100, 2),
+        "ultimo_timestamp": fecha.max() if fecha.notna().any() else None,
+    }
+    return df_warnings, df_rejected, kpis
+
 
 def auditar_calidad_trafico(
     df_raw: pd.DataFrame,

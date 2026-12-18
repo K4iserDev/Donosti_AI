@@ -7,7 +7,7 @@ from pymongo import ASCENDING, UpdateOne
 from etl.mongo import DB_NAME, db
 
 from etl.export import cargar_coleccion
-from etl.kalitatea import auditar_calidad_peatones, auditar_calidad_trafico
+from etl.kalitatea import REGLAS, auditar_calidad, auditar_calidad_peatones, auditar_calidad_trafico
 from etl.transform import (
     inprimatu_etl_laburpena,
     kargatu_sentsore_katalogoa,
@@ -45,7 +45,24 @@ def _leer_bronze(nombre: str, marca, contexto: pd.Timedelta = CONTEXTO):
     """Lee lo nuevo más un contexto (7 días por defecto, para percentiles e interpolación)."""
     desde = None if marca is None else marca - contexto
     hasta = None if marca is None else marca + VENTANA
+    if marca is not None:
+        # Si hubo un parón mayor que la ventana, se salta hasta el siguiente dato que exista
+        siguiente = db[nombre].find_one(
+            {"timestamp": {"$gt": marca.strftime("%Y-%m-%dT%H:%M:%S")}}, sort=[("timestamp", 1)]
+        )
+        if siguiente and pd.Timestamp(siguiente["timestamp"]) >= hasta:
+            hasta = pd.Timestamp(siguiente["timestamp"]) + VENTANA
     return cargar_coleccion(nombre, desde_timestamp=desde, hasta_timestamp=hasta)
+
+
+def guardar_incidencias(dataset: str, df_warnings: pd.DataFrame, df_rejected: pd.DataFrame) -> dict:
+    """Guarda avisos y rechazos con upsert, para no repetirlos en cada ciclo."""
+    claves = REGLAS[dataset][0]
+    return {
+        f"{dataset}_{tipo}": guardar_mongo(df, f"{dataset}_{tipo}", [*claves, motivo], reemplazar=False)
+        for tipo, df, motivo in [("warnings", df_warnings, "motivo_warning"), ("rejected", df_rejected, "motivo_rechazo")]
+        if not df.empty
+    }
 
 
 def _solo_recientes(df: pd.DataFrame, marca) -> pd.DataFrame:
@@ -246,6 +263,12 @@ def ejecutar_etl(incremental: bool = True, guardar_en_mongo: bool = True) -> dic
     warn_t, rej_t, kpis_t = auditar_calidad_trafico(nuevo_t, ids_t)
     warn_p, rej_p, kpis_p = auditar_calidad_peatones(nuevo_p, ids_p)
 
+    auditorias = {
+        nombre: auditar_calidad(_solo_recientes(raw, wm), nombre)
+        for nombre, raw, wm in [("autobusak", raw_b, wm_b), ("aparkalekuak", raw_k, wm_k),
+                                ("bizikletak", raw_z, wm_z), ("hiria", raw_h, wm_h)]
+    }
+
     # 4. TRANSFORM (se limpia con contexto y se recorta después)
     df_t_nuevo = _solo_recientes(limpiar_trafico(raw_t), wm_t)
     df_p_nuevo = _solo_recientes(limpiar_peatones(raw_p), wm_p)
@@ -308,7 +331,10 @@ def ejecutar_etl(incremental: bool = True, guardar_en_mongo: bool = True) -> dic
                     df_inc, col_inc, ["sensor_id", "timestamp", motivo], reemplazar=False
                 )
 
-        df_logs = pd.DataFrame([k for k in (kpis_t, kpis_p) if k])
+        for nombre, (warn, rej, _) in auditorias.items():
+            mongo_counts.update(guardar_incidencias(nombre, warn, rej))
+
+        df_logs = pd.DataFrame([k for k in (kpis_t, kpis_p, *(a[2] for a in auditorias.values())) if k])
         if not df_logs.empty:
             guardar_mongo(df_logs, "etl_quality_logs", reemplazar=False)
 

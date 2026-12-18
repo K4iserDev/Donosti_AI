@@ -10,6 +10,7 @@ import time
 import pandas as pd
 
 from etl.export import METADATOS, cargar_coleccion
+from etl.kalitatea import REGLAS, auditar_calidad
 from etl.load import (
     CONTEXTO,
     DIR_GOLD,
@@ -18,6 +19,7 @@ from etl.load import (
     actualizar_parquet,
     generar_capa_gold,
     generar_gold_movilidad,
+    guardar_incidencias,
     guardar_mongo,
 )
 from etl.mongo import db
@@ -47,6 +49,9 @@ def reprocesar(nombre: str, limpiar, claves: list[str], contexto: pd.Timedelta) 
         siguiente = inicio + TRAMO
         bruto = cargar_coleccion(nombre, desde_timestamp=inicio - contexto, hasta_timestamp=siguiente)
         if not bruto.empty:
+            if nombre in REGLAS:
+                avisos, rechazos, _ = auditar_calidad(bruto, nombre)
+                guardar_incidencias(nombre, avisos, rechazos)
             limpio = limpiar(bruto)
             limpio = limpio[limpio["timestamp"] >= inicio].reset_index(drop=True)
             guardar_mongo(limpio, f"{nombre}_garbia", claves, reemplazar=False)

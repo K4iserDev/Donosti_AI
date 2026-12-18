@@ -6,6 +6,7 @@ import pandas as pd
 import yaml
 
 KATALOGO_BIDEA = Path(__file__).resolve().parent.parent / "config" / "sensores_activos.yaml"
+ERREFERENTZIA_BIDEA = KATALOGO_BIDEA.with_name("referencias_trafico.yaml")
 
 
 # Valores posibles por columna (mínimo, máximo). Lo normal queda muy por debajo del máximo;
@@ -58,6 +59,20 @@ def kargatu_sentsore_katalogoa(bidea: Path = KATALOGO_BIDEA) -> dict:
         return yaml.safe_load(f) or {}
 
 
+def cargar_referencias(bidea: Path = ERREFERENTZIA_BIDEA) -> dict:
+    """Valores normales de cada sensor, fijos (los calcula etl/referencias.py)."""
+    if not bidea.exists():
+        return {}
+    with open(bidea, "r", encoding="utf-8") as f:
+        return (yaml.safe_load(f) or {}).get("sensores", {})
+
+
+def _referencia(df: pd.DataFrame, refs: dict, clave: str, columna: str, cuantil: float) -> pd.Series:
+    """Referencia fija del sensor. Solo si es nuevo y no la tiene, se estima con sus datos."""
+    fija = df["sensor_id"].map({s: r.get(clave) for s, r in refs.items()}).astype(float)
+    return fija.fillna(df.groupby("sensor_id")[columna].transform(lambda s: s.quantile(cuantil)))
+
+
 def _gehitu_denbora(df: pd.DataFrame, denbora_zutabea: str = "timestamp") -> pd.DataFrame:
     df = df.copy()
     df[denbora_zutabea] = pd.to_datetime(df[denbora_zutabea], format="mixed", errors="coerce")
@@ -94,12 +109,13 @@ def limpiar_trafico(df: pd.DataFrame, max_count_balioduna: float = 500.0) -> pd.
     df = _posicion_catalogo(df, trafiko_sentsoreak)
     df["count"] = (
         df.groupby("sensor_id")["count"]
-        .transform(lambda s: s.interpolate(method="linear").ffill().bfill())
+        .transform(lambda s: s.ffill().bfill())  # último valor conocido, sin mirar al futuro
         .fillna(0.0)
     )
 
     # 4. count == 0 eta avg_speed_kmh NaN bada, bidea libre dago (sentsorearen 90. pertzentila)
-    abiadura_librea = df.groupby("sensor_id")["avg_speed_kmh"].transform(lambda s: s.quantile(0.90)).fillna(30.0)
+    refs = cargar_referencias()
+    abiadura_librea = _referencia(df, refs, "vel_libre", "avg_speed_kmh", 0.90).fillna(30.0)
     df["avg_speed_kmh"] = np.where(
         (df["count"] == 0) & (df["avg_speed_kmh"].isna()),
         abiadura_librea,
@@ -108,15 +124,15 @@ def limpiar_trafico(df: pd.DataFrame, max_count_balioduna: float = 500.0) -> pd.
     # Si falta la velocidad: la última válida del sensor y, si el hueco es largo, su mediana
     df["avg_speed_kmh"] = df.groupby("sensor_id")["avg_speed_kmh"].ffill(limit=MAX_RELLENO)
     df["avg_speed_kmh"] = df["avg_speed_kmh"].fillna(
-        df.groupby("sensor_id")["avg_speed_kmh"].transform("median")
+        _referencia(df, refs, "vel_mediana", "avg_speed_kmh", 0.50)
     )
 
     # 5. Pilaketa-indizea (ibilgailuak / abiadura)
     df["indice_congestion"] = df["count"] / (df["avg_speed_kmh"] + 1.0)
 
-    # Añadir dentro de limpiar_trafico() en etl/transform.py
-    df["vel_libre_sensor"] = df.groupby("sensor_id")["avg_speed_kmh"].transform(lambda s: s.quantile(0.90))
-    df["p75_count_sensor"] = df.groupby("sensor_id")["count"].transform(lambda s: s.quantile(0.75))
+    # Referencias fijas: la misma medición da siempre el mismo resultado y no se usa el futuro
+    df["vel_libre_sensor"] = _referencia(df, refs, "vel_libre", "avg_speed_kmh", 0.90)
+    df["p75_count_sensor"] = _referencia(df, refs, "p75_count", "count", 0.75)
 
     cond_puntual = (
         (df["avg_speed_kmh"] < df["vel_libre_sensor"] * 0.55)
@@ -160,7 +176,7 @@ def limpiar_peatones(df: pd.DataFrame, max_count_balioduna: float = 1000.0) -> p
     df = _posicion_catalogo(df, oinezko_sentsoreak)
     df["count"] = (
         df.groupby("sensor_id")["count"]
-        .transform(lambda s: s.interpolate(method="linear").ffill().bfill())
+        .transform(lambda s: s.ffill().bfill())  # último valor conocido, sin mirar al futuro
         .fillna(0.0)
     )
     return df.reset_index(drop=True)
@@ -267,7 +283,7 @@ def limpiar_parkings(df: pd.DataFrame, katalogoa: dict = None) -> pd.DataFrame:
 
     # Ocupadas: si falta, capacidad - libres; siempre entre 0 y la capacidad
     df["occupied"] = df["occupied"].fillna(df["capacity"] - df["free"])
-    df["occupied"] = df.groupby("parking_id")["occupied"].transform(lambda s: s.interpolate().ffill().bfill())
+    df["occupied"] = df.groupby("parking_id")["occupied"].transform(lambda s: s.ffill().bfill())
     df["occupied"] = df["occupied"].clip(lower=0, upper=df["capacity"])
     df["free"] = df["capacity"] - df["occupied"]
     df["occupancy_pct"] = (df["occupied"] / df["capacity"] * 100).round(1)
@@ -295,7 +311,7 @@ def limpiar_bicis(df: pd.DataFrame, katalogoa: dict = None) -> pd.DataFrame:
                               "takes": (0, 500), "returns": (0, 500)})
 
     df["bikes"] = df["bikes"].fillna(df["capacity"] - df["free_docks"])
-    df["bikes"] = df.groupby("station_id")["bikes"].transform(lambda s: s.interpolate().ffill().bfill())
+    df["bikes"] = df.groupby("station_id")["bikes"].transform(lambda s: s.ffill().bfill())
     df["bikes"] = df["bikes"].clip(lower=0, upper=df["capacity"])
     df["free_docks"] = df["capacity"] - df["bikes"]
     df["occupancy_pct"] = (df["bikes"] / df["capacity"] * 100).round(1)

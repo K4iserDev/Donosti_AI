@@ -67,3 +67,15 @@ def test_parking_con_fallo_no_parece_lleno():
     }))
     assert df["occupancy_pct"].tolist() == [50] * 4
     assert df["lleno"].sum() == 0
+
+
+def test_referencias_fijas_no_dependen_de_los_datos_nuevos():
+    base = pd.DataFrame({
+        "timestamp": TS, "sensor_id": "S34", "sensor_name": "x", "count": 10, "avg_speed_kmh": [40.0, 20, 30, 35],
+    })
+    futuro = base.assign(timestamp=pd.date_range("2026-03-02", periods=4, freq="5min").astype(str),
+                         count=200, avg_speed_kmh=5.0)
+    columnas = ["vel_libre_sensor", "p75_count_sensor", "es_cuello_botella"]
+    solo = limpiar_trafico(base)[columnas]
+    con_futuro = limpiar_trafico(pd.concat([base, futuro]))[columnas].head(4)
+    pd.testing.assert_frame_equal(solo, con_futuro)

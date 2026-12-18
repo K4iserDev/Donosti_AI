@@ -34,3 +34,10 @@ data/bronze/
 
 *.parquet
 data/processed/*.parquet
+
+# Configuración local
+.env
+
+# Copias y parches
+*.bak
+*.patch
