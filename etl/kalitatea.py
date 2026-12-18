@@ -80,6 +80,12 @@ def auditar_calidad(df_raw: pd.DataFrame, dataset: str) -> tuple[pd.DataFrame, p
     return df_warnings, df_rejected, kpis
 
 
+def _fuera_de_rango(df: pd.DataFrame, columnas: list[str], maximo: float) -> pd.Series:
+    """True si alguna de las columnas (las que existan) es negativa o demasiado alta."""
+    num = df.reindex(columns=columnas).apply(pd.to_numeric, errors="coerce")
+    return ((num < 0) | (num > maximo)).any(axis=1)
+
+
 def auditar_calidad_trafico(
     df_raw: pd.DataFrame,
     sensores_validos: set,
@@ -92,7 +98,7 @@ def auditar_calidad_trafico(
         return pd.DataFrame(), pd.DataFrame(), {}
 
     df = df_raw.copy()
-    df["timestamp_dt"] = pd.to_datetime(df.get("timestamp"), errors="coerce")
+    df["timestamp_dt"] = pd.to_datetime(df.get("timestamp"), format="mixed", errors="coerce")
     df["count_num"] = pd.to_numeric(df.get("count"), errors="coerce")
     df["speed_num"] = pd.to_numeric(df.get("avg_speed_kmh"), errors="coerce")
 
@@ -107,7 +113,7 @@ def auditar_calidad_trafico(
         default="",
     )
     mask_rejected = motivo_rechazo != ""
-    cols_rej = [c for c in ["sensor_id", "sensor_name", "timestamp", "count", "avg_speed_kmh"] if c in df.columns]
+    cols_rej = [c for c in ["sensor_id", "sensor_name", "timestamp", "count", "count_fwd", "count_bwd", "avg_speed_kmh"] if c in df.columns]
     df_rejected = df.loc[mask_rejected, cols_rej].copy()
     df_rejected["motivo_rechazo"] = motivo_rechazo[mask_rejected]
 
@@ -120,8 +126,9 @@ def auditar_calidad_trafico(
     cond_consistency = (df_activos["count_num"] > 0) & (df_activos["speed_num"] == 0)
 
     motivo_warning = np.select(
-        [cond_range_count, cond_range_speed, cond_consistency],
-        ["RANGO_COUNT_IMPUTADO", "RANGO_VELOCIDAD_ANOMALA", "INCONSISTENCIA_VELOCIDAD_CERO"],
+        [cond_range_count, cond_range_speed, _fuera_de_rango(df_activos, ["count_fwd", "count_bwd"], max_count),
+         cond_consistency],
+        ["RANGO_COUNT_IMPUTADO", "RANGO_VELOCIDAD_ANOMALA", "RANGO_SENTIDO_CORREGIDO", "INCONSISTENCIA_VELOCIDAD_CERO"],
         default="",
     )
     mask_warning = motivo_warning != ""
@@ -161,7 +168,7 @@ def auditar_calidad_peatones(
         return pd.DataFrame(), pd.DataFrame(), {}
 
     df = df_raw.copy()
-    df["timestamp_dt"] = pd.to_datetime(df.get("timestamp"), errors="coerce")
+    df["timestamp_dt"] = pd.to_datetime(df.get("timestamp"), format="mixed", errors="coerce")
     df["count_num"] = pd.to_numeric(df.get("count"), errors="coerce")
 
     # 1. REJECTED
@@ -175,7 +182,7 @@ def auditar_calidad_peatones(
         default="",
     )
     mask_rejected = motivo_rechazo != ""
-    cols_rej = [c for c in ["sensor_id", "sensor_name", "timestamp", "count"] if c in df.columns]
+    cols_rej = [c for c in ["sensor_id", "sensor_name", "timestamp", "count", "count_walk", "count_cross", "present"] if c in df.columns]
     df_rejected = df.loc[mask_rejected, cols_rej].copy()
     df_rejected["motivo_rechazo"] = motivo_rechazo[mask_rejected]
 
@@ -184,9 +191,11 @@ def auditar_calidad_peatones(
     cond_range_count = (
         df_activos["count_num"].isna() | (df_activos["count_num"] < 0) | (df_activos["count_num"] > max_count)
     )
-    mask_warning = cond_range_count
+    cond_detalle = _fuera_de_rango(df_activos, ["count_walk", "count_cross", "present"], max_count)
+    mask_warning = cond_range_count | cond_detalle
     df_warnings = df_activos.loc[mask_warning, cols_rej].copy()
-    df_warnings["motivo_warning"] = "RANGO_O_NAN_IMPUTADO"
+    df_warnings["motivo_warning"] = np.where(
+        cond_range_count[mask_warning], "RANGO_O_NAN_IMPUTADO", "RANGO_DETALLE_CORREGIDO")
 
     # 3. KPIs de Data Quality
     n_valid = len(df_activos) - len(df_warnings)

@@ -1,4 +1,5 @@
 # dashboard/app.py - Monitor en directo de Donosti_AI (todos los datasets)
+# Uso: streamlit run dashboard/app.py
 import os
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -13,11 +14,8 @@ try:
 except ImportError:
     pass
 
+from dashboard.capas import ID, comparar, sin_metadatos
 from evaluacion.adiskidetzea import ENDPOINTS_API, reconciliar_dataset
-
-"""
-streamlit run dashboard/app.py
-"""
 
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://192.168.223.11:27017")
 DB_NAME = os.getenv("DB_NAME", "smartcity_donostia")
@@ -45,6 +43,8 @@ def get_db():
     for c, campo in BRONZE.items():
         db[c].create_index(campo)
         db[f"{c}_garbia"].create_index(campo)
+    for c in ID:
+        db[f"{c}_warnings"].create_index("timestamp")
     return db
 
 
@@ -113,15 +113,60 @@ def por_dia() -> pd.DataFrame:
 
 @st.cache_data(ttl=120, show_spinner=False)
 def incidencias() -> pd.DataFrame:
-    """Resumen de rechazos y avisos del ETL."""
+    """Rechazos y avisos del ETL, contados por fuente y motivo."""
     db = get_db()
     filas = []
-    for col, campo in [(f"{c}_{tipo}", campo)
-                       for c in ["trafikoa", "oinezkoak", "autobusak", "bizikletak", "aparkalekuak", "hiria"]
-                       for tipo, campo in [("rejected", "motivo_rechazo"), ("warnings", "motivo_warning")]]:
-        for g in db[col].aggregate([{"$group": {"_id": f"${campo}", "n": {"$sum": 1}}}]):
-            filas.append({"coleccion": col, "motivo": g["_id"], "registros": g["n"]})
+    for fuente in ID:
+        for tipo, campo in [("rejected", "motivo_rechazo"), ("warnings", "motivo_warning")]:
+            for g in db[f"{fuente}_{tipo}"].aggregate([{"$group": {"_id": f"${campo}", "n": {"$sum": 1}}}]):
+                filas.append({"fuente": fuente, "tipo": tipo, "motivo": g["_id"], "registros": g["n"]})
     return pd.DataFrame(filas)
+
+
+@st.cache_data(ttl=20, show_spinner=False)
+def resumen_capas() -> pd.DataFrame:
+    """Cuántos registros hay en cada paso."""
+    db = get_db()
+    filas = []
+    for f in ID:
+        recibidos, limpios, rechazados = (db[c].estimated_document_count() for c in (f, f"{f}_garbia", f"{f}_rejected"))
+        filas.append({"fuente": f, "recibidos": recibidos, "limpios": limpios, "rechazados": rechazados,
+                      "diferencia": recibidos - limpios - rechazados})
+    return pd.DataFrame(filas)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def sensores_rechazados() -> pd.DataFrame:
+    """Sensores rechazados por no estar en el catálogo, y si aun así tienen datos limpios."""
+    db = get_db()
+    filas = []
+    for fuente in ("trafikoa", "oinezkoak"):
+        activos = set(db[f"{fuente}_garbia"].distinct("sensor_id"))
+        for g in db[f"{fuente}_rejected"].aggregate([
+            {"$match": {"motivo_rechazo": "INTEGRIDAD_SENSOR_INACTIVO"}},
+            {"$group": {"_id": "$sensor_id", "sensor_name": {"$first": "$sensor_name"}, "registros": {"$sum": 1},
+                        "desde": {"$min": "$timestamp"}, "hasta": {"$max": "$timestamp"}}},
+            {"$sort": {"registros": -1}},
+        ]):
+            filas.append({"fuente": fuente, "sensor_id": str(g.pop("_id")), **g})
+            filas[-1]["en_limpios"] = filas[-1]["sensor_id"] in activos
+    return pd.DataFrame(filas)
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def avisos_detalle(fuente: str, limite: int = 300) -> pd.DataFrame:
+    """Valor original y valor limpio de los últimos avisos."""
+    db = get_db()
+    clave = ID[fuente]
+    avisos = pd.DataFrame(list(db[f"{fuente}_warnings"].find({}, {"_id": 0}).sort("timestamp", -1).limit(limite)))
+    if avisos.empty:
+        return avisos
+    fechas = pd.to_datetime(avisos["timestamp"], format="mixed", errors="coerce")
+    claves = [{"timestamp": f.to_pydatetime(), **({clave: i} if clave else {})}
+              for f, i in zip(fechas, avisos[clave] if clave else fechas) if pd.notna(f)]
+    limpios = pd.DataFrame(list(db[f"{fuente}_garbia"].find({"$or": claves}, {"_id": 0}))) if claves else pd.DataFrame()
+    orden = ["timestamp"] + ([clave] if clave else [])
+    return comparar(avisos.drop_duplicates(orden), limpios, fuente)
 
 
 with st.sidebar:
@@ -332,15 +377,140 @@ def tab_ciudad():
             st.line_chart(df.set_index("timestamp").sort_index()[elegidas])
 
 
-def tab_calidad():
-    st.subheader(t("Problemas detectados por el ETL", "ETLak aurkitutako arazoak"))
-    filas = incidencias()
-    if not filas.empty:
-        st.dataframe(filas, hide_index=True)
-        st.caption(t("«Sensor inactivo» significa que no está en config/sensores_activos.yaml.",
-                     "«Sensor inactivo»: ez dago config/sensores_activos.yaml fitxategian."))
+def numero(n) -> str:
+    return f"{n:,.0f}".replace(",", ".")
+
+
+def tabla_cambios(cambios: pd.DataFrame):
+    """Pinta la tabla «valor de la API / valor limpio»."""
+    tipos = {
+        "corregido": t("Valor imposible corregido", "Ezinezko balioa zuzenduta"),
+        "relleno": t("Hueco rellenado", "Hutsunea beteta"),
+        "quitado": t("Valor imposible quitado", "Ezinezko balioa kenduta"),
+    }
+    st.dataframe(
+        cambios.assign(cambio=cambios["cambio"].map(tipos)), hide_index=True, height=min(320, 38 + 35 * len(cambios)),
+        column_config={
+            "timestamp": st.column_config.DatetimeColumn(t("Fecha", "Data"), format="DD/MM/YYYY HH:mm"),
+            "id": "ID",
+            "columna": t("Dato", "Datua"),
+            "api": st.column_config.NumberColumn(t("Llegó de la API", "APItik iritsia"), format="%.1f"),
+            "limpio": st.column_config.NumberColumn(t("Dato limpio", "Datu garbia"), format="%.1f"),
+            "cambio": t("Qué ha hecho el ETL", "ETLak egindakoa"),
+        })
+
+
+def tab_capas(nombres):
+    resumen = resumen_capas()
+    st.subheader(t("De la API a los datos limpios", "APItik datu garbietara"))
+    st.dataframe(
+        resumen.assign(fuente=resumen["fuente"].map(nombres)), hide_index=True,
+        column_config={
+            "fuente": t("Fuente", "Iturria"),
+            "recibidos": st.column_config.NumberColumn(t("Recibidos de la API", "APItik jasoak"), format="localized"),
+            "limpios": st.column_config.NumberColumn(t("Limpios", "Garbiak"), format="localized"),
+            "rechazados": st.column_config.NumberColumn(t("Rechazados", "Baztertuak"), format="localized"),
+            "diferencia": st.column_config.NumberColumn(t("Sin explicar", "Azaldu gabe"), format="localized"),
+        })
+    st.caption(t("«Sin explicar» = recibidos − limpios − rechazados. Lo normal es un número pequeño: datos que acaban "
+                 "de llegar y el ETL limpiará en el próximo minuto. Si es negativo, hay rechazos antiguos. El tiempo no sale porque se une a Ciudad.",
+                 "«Azaldu gabe» = jasoak − garbiak − baztertuak. Normala da zenbaki txikia izatea: iritsi berri diren "
+                 "datuak dira. Eguraldia ez da agertzen, Hiriarekin bat egiten duelako."))
+
+    a, b = st.columns(2)
+    fuente = a.selectbox(t("Fuente", "Iturria"), list(ID), format_func=nombres.get, key="capas_fuente")
+    crudo, limpio = recientes(fuente, horas), recientes(f"{fuente}_garbia", horas)
+    if crudo.empty or limpio.empty:
+        return sin_datos("esta fuente", "iturri honen")
+    crudo, limpio = sin_metadatos(crudo), sin_metadatos(limpio)
+    # Mismo tramo en los dos lados: lo último de la API puede estar aún sin limpiar
+    desde, hasta = max(crudo["timestamp"].min(), limpio["timestamp"].min()), limpio["timestamp"].max()
+    crudo = crudo[crudo["timestamp"].between(desde, hasta)]
+    limpio = limpio[limpio["timestamp"].between(desde, hasta)]
+
+    clave = ID[fuente]
+    if clave:
+        todos = t("Todos", "Guztiak")
+        elegido = b.selectbox(clave, [todos, *sorted(limpio[clave].astype(str).unique())], key=f"capas_id_{fuente}")
+        if elegido != todos:
+            crudo = crudo[crudo[clave].astype(str) == elegido]
+            limpio = limpio[limpio[clave].astype(str) == elegido]
+
+    orden = ["timestamp"] + ([clave] if clave else [])
+    ascendente = [False] + ([True] if clave else [])
+    a, b = st.columns(2)
+    for lado, titulo, df in [(a, t("📥 Tal como llega de la API", "📥 APItik datorren bezala"), crudo),
+                             (b, t("✨ Limpio", "✨ Garbia"), limpio)]:
+        lado.subheader(titulo)
+        lado.caption(t(f"{numero(len(df))} registros en las últimas {horas} h del simulador",
+                       f"{numero(len(df))} erregistro simulagailuaren azken {horas} orduetan"))
+        primero = orden + [c for c in df.columns if c not in orden]
+        lado.dataframe(df[primero].sort_values(orden, ascending=ascendente).head(500), hide_index=True, height=360)
+
+    st.subheader(t("Qué ha cambiado el ETL", "ETLak zer aldatu duen"))
+    cambios = comparar(crudo, limpio, fuente)
+    if cambios.empty:
+        st.success(t("Nada en este tramo: los datos llegaron bien. Los fallos antiguos están en la pestaña Calidad.",
+                     "Ezer ez tarte honetan: datuak ondo iritsi dira. Akats zaharrak Kalitatea fitxan daude."))
     else:
-        st.success(t("Sin incidencias.", "Arazorik ez."))
+        # Primero los valores imposibles; los huecos son mucho más frecuentes y los taparían
+        es_hueco = cambios["cambio"] == "relleno"
+        tabla_cambios(pd.concat([cambios[~es_hueco], cambios[es_hueco]]).head(1000))
+        st.caption(t(f"{numero((~es_hueco).sum())} valores imposibles y {numero(es_hueco.sum())} huecos rellenados. "
+                     "Un hueco de velocidad es normal: si no pasa ningún coche, la API no da velocidad.",
+                     f"{numero((~es_hueco).sum())} ezinezko balio eta {numero(es_hueco.sum())} hutsune beteta. "
+                     "Abiaduraren hutsunea normala da: autorik pasatzen ez bada, APIak ez du abiadurarik ematen."))
+
+
+def tab_calidad(nombres):
+    motivos = {
+        "INTEGRIDAD_SENSOR_INACTIVO": t("Sensor retirado (no está en el catálogo)", "Kendutako sentsorea (ez dago katalogoan)"),
+        "DUPLICADO": t("Registro repetido", "Erregistro errepikatua"),
+        "NULL_O_FORMATO_INVALIDO": t("Sin fecha o sin identificador", "Data edo identifikatzailerik gabe"),
+    }
+    filas = incidencias()
+    rechazos = filas[filas["tipo"] == "rejected"] if not filas.empty else filas
+    avisos = filas[filas["tipo"] == "warnings"] if not filas.empty else filas
+
+    st.subheader(t("Rechazados: no pasan a los datos limpios", "Baztertuak: ez dira datu garbietara pasatzen"))
+    if rechazos.empty:
+        st.success(t("Ningún registro rechazado.", "Ez dago erregistro bazterturik."))
+    else:
+        retirados = int(rechazos.loc[rechazos["motivo"] == "INTEGRIDAD_SENSOR_INACTIVO", "registros"].sum())
+        a, b = st.columns(2)
+        a.metric(t("De sensores retirados", "Kendutako sentsoreenak"), numero(retirados),
+                 help=t("No son errores: son sensores que se quitaron o movieron. Sus datos siguen en Bronze.",
+                        "Ez dira akatsak: kendu edo mugitutako sentsoreak dira. Datuak Bronze-n daude oraindik."))
+        b.metric(t("Por errores de verdad", "Benetako akatsengatik"), numero(rechazos["registros"].sum() - retirados),
+                 help=t("Repetidos, sin fecha o sin identificador.", "Errepikatuak, data edo identifikatzailerik gabe."))
+        st.dataframe(rechazos.assign(fuente=rechazos["fuente"].map(nombres),
+                                     motivo=rechazos["motivo"].map(lambda m: motivos.get(m, m)))
+                     [["fuente", "motivo", "registros"]], hide_index=True)
+
+        sensores = sensores_rechazados()
+        if not sensores.empty:
+            with st.expander(t(f"Ver los {len(sensores)} sensores retirados", f"Ikusi kendutako {len(sensores)} sentsoreak")):
+                st.dataframe(sensores.assign(fuente=sensores["fuente"].map(nombres)), hide_index=True)
+            activos = sensores[sensores["en_limpios"]]
+            if not activos.empty:
+                st.warning(t("Estos sensores salen como retirados pero están activos: ",
+                             "Sentsore hauek kenduta agertzen dira, baina aktibo daude: ")
+                           + ", ".join(activos["sensor_id"])
+                           + t(". Son rechazos antiguos: ejecuta etl.incidencias para recalcularlos.",
+                               ". Bazterketa zaharrak dira: exekutatu etl.incidencias."))
+
+    st.subheader(t("Corregidos: pasan a los datos limpios ya arreglados", "Zuzenduak: konponduta pasatzen dira"))
+    if avisos.empty:
+        return st.success(t("Ningún valor imposible.", "Ez dago ezinezko baliorik."))
+    totales = avisos.groupby("fuente")["registros"].sum()
+    fuente = st.selectbox(t("Fuente", "Iturria"), list(totales.index), key="cal_fuente",
+                          format_func=lambda f: f"{nombres[f]} ({numero(totales[f])})")
+    cambios = avisos_detalle(fuente)
+    if cambios.empty:
+        st.info(t("Los últimos avisos no han cambiado ningún valor.", "Azken abisuek ez dute baliorik aldatu."))
+    else:
+        tabla_cambios(cambios)
+        st.caption(t("Detalle de los 300 avisos más recientes.", "Azken 300 abisuen xehetasuna."))
 
 
 # ---------------------------------------------------------------- panel en directo
@@ -376,10 +546,15 @@ def _panel():
     hist.append({"hora": ahora, **n})
     del hist[:-2000]
 
+    limpios = {c: db[f"{c}_garbia"].estimated_document_count() for c in nombres if c != "eguraldia"}
+    st.caption(t("Registros recibidos de la API y, debajo, los que han pasado a datos limpios.",
+                 "APItik jasotako erregistroak eta, azpian, datu garbietara pasatu direnak."))
     for fila in (list(nombres.items())[:4], list(nombres.items())[4:]):
         for col, (c, titulo) in zip(st.columns(4), fila):
             col.metric(titulo, f"{n[c]:,}".replace(",", "."),
                        f"+{n[c] - hist[0][c]:,} ".replace(",", ".") + t("desde que abriste", "ireki zenuenetik"))
+            if c in limpios:
+                col.caption(f"✨ {numero(limpios[c])} " + t("limpios", "garbi"))
 
     minutos = int((ahora - st.session_state.ultimo_cambio).total_seconds() // 60)
     ultimo = db.trafikoa.find_one(sort=[("timestamp", -1)], projection={"timestamp": 1})
@@ -394,8 +569,8 @@ def _panel():
         st.caption(estado)
 
     pestanas = st.tabs([
-        t("Crecimiento", "Hazkundea"), t("Tráfico", "Trafikoa"), t("Peatones", "Oinezkoak"),
-        t("Buses", "Autobusak"), t("Bicis", "Bizikletak"), t("Parkings", "Aparkalekuak"),
+        t("Crecimiento", "Hazkundea"), t("API y limpios", "API eta garbiak"),
+        t("Tráfico", "Trafikoa"), t("Peatones", "Oinezkoak"), t("Buses", "Autobusak"), t("Bicis", "Bizikletak"), t("Parkings", "Aparkalekuak"),
         t("Eventos", "Ekitaldiak"), t("Ciudad y tiempo", "Hiria eta eguraldia"), t("Calidad", "Kalitatea")])
 
     with pestanas[0]:
@@ -407,9 +582,9 @@ def _panel():
             st.subheader(t("Tráfico acumulado por día del simulador", "Trafiko metatua egunez egun"))
             st.area_chart(dias.set_index("_id")["n"].cumsum())
 
-    for pestana, funcion in zip(pestanas[1:], [tab_trafico, tab_peatones, tab_buses, tab_bicis,
+    for pestana, funcion in zip(pestanas[1:], [lambda: tab_capas(nombres), tab_trafico, tab_peatones, tab_buses, tab_bicis,
                                                tab_parkings, lambda: tab_eventos(sim_ahora),
-                                               tab_ciudad, tab_calidad]):
+                                               tab_ciudad, lambda: tab_calidad(nombres)]):
         with pestana:
             try:
                 funcion()

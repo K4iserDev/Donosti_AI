@@ -120,6 +120,14 @@ docker compose run --rm etl python -u -m etl.reprocesar
 docker compose up -d etl
 ```
 
+**Recalcular rechazos y avisos** (no cambia los datos, solo el registro de problemas):
+
+```bash
+docker compose stop etl
+docker compose run --rm etl python -u -m etl.incidencias
+docker compose up -d etl
+```
+
 **Copias de seguridad:** el servicio `backup` guarda una al día en `../datos/backups` y conserva 7 días.
 
 ```bash
