@@ -3,7 +3,8 @@ import os
 import time
 from pathlib import Path
 import pandas as pd
-from pymongo import ASCENDING, MongoClient, UpdateOne
+from pymongo import ASCENDING, UpdateOne
+from etl.mongo import DB_NAME, db
 
 from etl.export import cargar_coleccion
 from etl.kalitatea import auditar_calidad_peatones, auditar_calidad_trafico
@@ -22,8 +23,6 @@ from etl.transform import (
 BASE_DATA = Path(__file__).resolve().parent.parent / "data"
 DIR_PROCESSED = BASE_DATA / "processed"  # Capa Silver
 DIR_GOLD = BASE_DATA / "gold"            # Capa Gold
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://192.168.223.11:27017")
-DB_NAME = os.getenv("DB_NAME", "smartcity_donostia")
 MARGEN = pd.Timedelta(minutes=15)
 CONTEXTO = pd.Timedelta(days=7)
 # Máximo de datos nuevos por ciclo: si hay retraso, se recupera por tramos y no se agota la memoria
@@ -32,11 +31,13 @@ VENTANA = pd.Timedelta(days=3)
 
 def obtener_ultimo_timestamp(nombre_coleccion: str):
     """Consulta en MongoDB el timestamp más reciente ya procesado (watermark)."""
-    with MongoClient(MONGO_URI) as client:
-        col = client[DB_NAME][nombre_coleccion]
-        ultimo = col.find_one(sort=[("timestamp", -1)], projection={"timestamp": 1, "_id": 0})
-        if ultimo and ultimo.get("timestamp") is not None:
-            return pd.to_datetime(ultimo["timestamp"])
+    col = db[nombre_coleccion]
+    ultimo = col.find_one(
+        sort=[("timestamp", -1)],
+        projection={"timestamp": 1, "_id": 0}
+    )
+    if ultimo and ultimo.get("timestamp") is not None:
+        return pd.to_datetime(ultimo["timestamp"])
     return None
 
 
@@ -94,32 +95,31 @@ def guardar_mongo(
 
     registros = _preparar_registros_bson(df)
 
-    with MongoClient(MONGO_URI) as client:
-        col = client[DB_NAME][nombre_coleccion]
+    col = db[nombre_coleccion]
 
-        if reemplazar:
-            col.delete_many({})
-            for i in range(0, len(registros), batch_size):
-                col.insert_many(registros[i : i + batch_size], ordered=False)
-        elif claves_upsert:
-            col.create_index([(k, ASCENDING) for k in claves_upsert])
-            for i in range(0, len(registros), batch_size):
-                lote = registros[i : i + batch_size]
-                ops = [
-                    UpdateOne({k: doc[k] for k in claves_upsert}, {"$set": doc}, upsert=True)
-                    for doc in lote
-                ]
-                col.bulk_write(ops, ordered=False)
-        else:
-            for i in range(0, len(registros), batch_size):
-                col.insert_many(registros[i : i + batch_size], ordered=False)
+    if reemplazar:
+        col.delete_many({})
+        for i in range(0, len(registros), batch_size):
+            col.insert_many(registros[i : i + batch_size], ordered=False)
+    elif claves_upsert:
+        col.create_index([(k, ASCENDING) for k in claves_upsert])
+        for i in range(0, len(registros), batch_size):
+            lote = registros[i : i + batch_size]
+            ops = [
+                UpdateOne({k: doc[k] for k in claves_upsert}, {"$set": doc}, upsert=True)
+                for doc in lote
+            ]
+            col.bulk_write(ops, ordered=False)
+    else:
+        for i in range(0, len(registros), batch_size):
+            col.insert_many(registros[i : i + batch_size], ordered=False)
 
-        if "sensor_id" in df.columns and "timestamp" in df.columns:
-            col.create_index([("sensor_id", ASCENDING), ("timestamp", ASCENDING)])
-        elif "zona" in df.columns and "hora" in df.columns:
-            col.create_index([("zona", ASCENDING), ("hora", ASCENDING)])
-        elif "timestamp" in df.columns:
-            col.create_index([("timestamp", ASCENDING)])
+    if "sensor_id" in df.columns and "timestamp" in df.columns:
+        col.create_index([("sensor_id", ASCENDING), ("timestamp", ASCENDING)])
+    elif "zona" in df.columns and "hora" in df.columns:
+        col.create_index([("zona", ASCENDING), ("hora", ASCENDING)])
+    elif "timestamp" in df.columns:
+        col.create_index([("timestamp", ASCENDING)])
 
     return len(registros)
 

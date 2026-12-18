@@ -31,3 +31,6 @@ data/**/*.csv
 
 # O si quieres ignorar toda la carpeta de datos/bronce (ajusta el nombre exacto):
 data/bronze/
+
+*.parquet
+data/processed/*.parquet

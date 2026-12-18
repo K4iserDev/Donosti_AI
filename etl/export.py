@@ -1,12 +1,7 @@
 # etl/extract.py
 """Lectura de las colecciones Bronze de MongoDB."""
-import os
-
 import pandas as pd
-from pymongo import MongoClient
-
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://192.168.223.11:27017")
-DB_NAME = os.getenv("DB_NAME", "smartcity_donostia")
+from etl.mongo import db
 
 
 # Columnas que se quedan como texto aunque parezcan números
@@ -36,6 +31,5 @@ def cargar_coleccion(nombre_coleccion: str, desde_timestamp=None, hasta_timestam
         filtro["timestamp"] = {"$gte": desde_timestamp.strftime("%Y-%m-%dT%H:%M:%S")}
     if hasta_timestamp is not None:
         filtro.setdefault("timestamp", {})["$lt"] = hasta_timestamp.strftime("%Y-%m-%dT%H:%M:%S")
-    with MongoClient(MONGO_URI) as client:
-        cursor = client[DB_NAME][nombre_coleccion].find(filtro, {"_id": 0})
-        return _numericas_automaticas(pd.DataFrame(list(cursor)))
+    cursor = db[nombre_coleccion].find(filtro, {"_id": 0})
+    return _numericas_automaticas(pd.DataFrame(list(cursor)))
