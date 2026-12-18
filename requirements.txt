@@ -6,3 +6,4 @@ python-dotenv>=1.0.1
 urllib3>=2.2.0
 PyYAML>=6.0.2
 pyarrow>=18.0.0
+streamlit>=1.40.0
