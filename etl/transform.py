@@ -47,6 +47,8 @@ def limpiar_trafico(df: pd.DataFrame, max_count_balioduna: float = 500.0) -> pd.
 
     # 3. Outlier-ak (adib. S58 7108 ibilgailurekin) eta balio negatiboak garbitu
     df["count"] = pd.to_numeric(df["count"], errors="coerce")
+    # Un sensor averiado puede mandar texto en vez de número: se convierte en vacío
+    df["avg_speed_kmh"] = pd.to_numeric(df["avg_speed_kmh"], errors="coerce")
     df.loc[(df["count"] < 0) | (df["count"] > max_count_balioduna), "count"] = np.nan
     df["count"] = (
         df.groupby("sensor_id")["count"]
@@ -149,6 +151,7 @@ def limpiar_hiria(df_hiria: pd.DataFrame, df_clima: pd.DataFrame = None) -> pd.D
             direction="nearest",
             tolerance=pd.Timedelta("1h"),
         )
+        df["rain_mm_h"] = pd.to_numeric(df["rain_mm_h"], errors="coerce")
         df["llueve"] = (df["rain_mm_h"].fillna(0) > 0.1).astype(int)
     return df.reset_index(drop=True)
 

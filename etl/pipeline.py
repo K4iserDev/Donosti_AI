@@ -13,7 +13,8 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     while True:
         try:
-            ejecutar_etl(incremental=True, guardar_en_mongo=True)
+            if ejecutar_etl(incremental=True, guardar_en_mongo=True):
+                continue  # había datos pendientes: sigue sin esperar hasta ponerse al día
         except Exception:
             # Un fallo puntual (Mongo caído, dato raro) no detiene el proceso
             logging.exception("El ETL ha fallado; se reintenta en %s s", INTERVALO_SEG)

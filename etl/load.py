@@ -26,6 +26,8 @@ MONGO_URI = os.getenv("MONGO_URI", "mongodb://192.168.223.11:27017")
 DB_NAME = os.getenv("DB_NAME", "smartcity_donostia")
 MARGEN = pd.Timedelta(minutes=15)
 CONTEXTO = pd.Timedelta(days=7)
+# Máximo de datos nuevos por ciclo: si hay retraso, se recupera por tramos y no se agota la memoria
+VENTANA = pd.Timedelta(days=3)
 
 
 def obtener_ultimo_timestamp(nombre_coleccion: str):
@@ -41,7 +43,8 @@ def obtener_ultimo_timestamp(nombre_coleccion: str):
 def _leer_bronze(nombre: str, marca, contexto: pd.Timedelta = CONTEXTO):
     """Lee lo nuevo más un contexto (7 días por defecto, para percentiles e interpolación)."""
     desde = None if marca is None else marca - contexto
-    return cargar_coleccion(nombre, desde_timestamp=desde)
+    hasta = None if marca is None else marca + VENTANA
+    return cargar_coleccion(nombre, desde_timestamp=desde, hasta_timestamp=hasta)
 
 
 def _solo_recientes(df: pd.DataFrame, marca) -> pd.DataFrame:
