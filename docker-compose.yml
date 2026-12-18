@@ -9,7 +9,9 @@ services:
       - ../datos/mongo:/data/db
 
   collector:
-    build: ./collector
+    build:
+      context: .
+      dockerfile: collector/Dockerfile
     container_name: smartcity_collector
     restart: always
     depends_on:
@@ -17,6 +19,8 @@ services:
     environment:
       - SMARTCITY_URL=http://192.168.223.10
       - MONGO_URI=mongodb://mongodb:27017/
+    volumes:
+      - ./data/bronze_raw:/app/data/bronze_raw
 
   etl:
     build:

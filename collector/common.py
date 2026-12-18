@@ -153,6 +153,27 @@ def generate_document_id(source, record, keys):
     ).hexdigest()
 
 
+def build_key_filter(record, keys):
+    """
+    Busca por clave lógica y no por _id: así se reconocen también los
+    registros antiguos, que tienen otro formato de _id, y no se duplican.
+    """
+
+    key_filter = {}
+
+    for key in keys:
+
+        value = record[key]
+
+        # El collector antiguo guardaba como número los ids numéricos
+        if value.isdecimal() and str(int(value)) == value:
+            key_filter[key] = {"$in": [value, int(value)]}
+        else:
+            key_filter[key] = value
+
+    return key_filter
+
+
 # --------------------------------------------------
 # RAW BACKUP
 # --------------------------------------------------
@@ -214,6 +235,14 @@ def get_watermark(source, config):
         query,
         sort=[(field, -1)]
     )
+
+    # Datos del collector antiguo (sin trazabilidad): se continúa desde
+    # su última fecha en vez de volver a descargar todo el histórico
+    if not document:
+        document = collection.find_one(
+            {field: {"$exists": True, "$nin": ["", None]}},
+            sort=[(field, -1)]
+        )
 
     if not document:
         return None
@@ -326,63 +355,72 @@ def save_records(source, df, config, run_id, raw_path):
 
     valid_operations = 0
     invalid_records = 0
-
-    operations = []
-
-    extracted_at = utc_now()
-
-    for record in df.to_dict(orient="records"):
-
-        try:
-
-            document_id = generate_document_id(
-                source,
-                record,
-                config.keys
-            )
-            document = dict(record)
-
-            document["_source"] = source
-            document["_extracted_at"] = extracted_at
-            document["_run_id"] = run_id
-            document["_raw_file"] = raw_path
-            document["_extract_version"] = "1.0"
-            
-
-            operations.append(
-                UpdateOne(
-                    {"_id": document_id},
-                    {
-                        "$set": document
-                    },
-                    upsert=True
-                )
-            )
-
-            valid_operations += 1
-
-        except (ValueError, TypeError) as error:
-
-            invalid_records += 1
-
-            logger.error(
-                "%s | Registro rechazado: %s",
-                source,
-                error
-            )
-
     inserted = 0
     modified = 0
 
-    for start in range(0, len(operations), BATCH_SIZE):
+    extracted_at = utc_now()
 
-        batch = operations[start:start + BATCH_SIZE]
+    # Sin este índice, cada upsert recorrería la colección entera
+    collection.create_index([(key, 1) for key in config.keys])
 
-        if not batch:
+    # Por lotes: en la primera descarga no se carga todo en memoria a la vez
+    for start in range(0, received, BATCH_SIZE):
+
+        operations = []
+
+        batch = df.iloc[start:start + BATCH_SIZE]
+
+        for record in batch.to_dict(orient="records"):
+
+            try:
+
+                document_id = generate_document_id(
+                    source,
+                    record,
+                    config.keys
+                )
+
+                document = dict(record)
+
+                for key in config.keys:
+                    document[key] = document[key].strip()
+
+                key_filter = build_key_filter(document, config.keys)
+
+                document["_source"] = source
+                document["_extracted_at"] = extracted_at
+                document["_run_id"] = run_id
+                document["_raw_file"] = raw_path
+                document["_extract_version"] = "1.1"
+
+                operations.append(
+                    UpdateOne(
+                        key_filter,
+                        {
+                            "$set": document,
+                            "$setOnInsert": {"_id": document_id}
+                        },
+                        upsert=True
+                    )
+                )
+
+                valid_operations += 1
+
+            except (ValueError, TypeError) as error:
+
+                invalid_records += 1
+
+                logger.error(
+                    "%s | Registro rechazado: %s",
+                    source,
+                    error
+                )
+
+        if not operations:
             continue
 
         result = collection.bulk_write(
-            batch,
+            operations,
             ordered=False
         )
 
