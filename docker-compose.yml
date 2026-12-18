@@ -19,6 +19,7 @@ services:
     environment:
       - SMARTCITY_URL=http://192.168.223.10
       - MONGO_URI=mongodb://mongodb:27017/
+      - COLLECTOR_INTERVALO_SEG=60
     volumes:
       - ./data/bronze_raw:/app/data/bronze_raw
 
@@ -32,7 +33,7 @@ services:
       - mongodb
     environment:
       - MONGO_URI=mongodb://mongodb:27017/
-      - ETL_INTERVALO_SEG=300
+      - ETL_INTERVALO_SEG=60
     volumes:
       - ./data:/app/data
 
