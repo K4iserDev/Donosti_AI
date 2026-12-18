@@ -8,6 +8,48 @@ import yaml
 KATALOGO_BIDEA = Path(__file__).resolve().parent.parent / "config" / "sensores_activos.yaml"
 
 
+# Valores posibles por columna (mínimo, máximo). Lo normal queda muy por debajo del máximo;
+# los fallos de sensor son negativos o de varios miles.
+MAX_VELOCIDAD = 120.0
+RANGOS_TRAFICO = {"avg_speed_kmh": (0, MAX_VELOCIDAD)}
+RANGOS_PEATONES = {"present": (0, 1000)}
+RANGOS_BUSES = {
+    "capacity": (1, 3000), "fleet": (0, 100), "stops": (0, 200),
+    "waiting": (0, 3000), "unserved": (0, 3000), "left_behind": (0, 3000),
+}
+RANGOS_CLIMA = {"rain_mm_h": (0, 200), "temperature_c": (-20, 50)}
+# Huecos seguidos que se rellenan con el último valor válido (3 x 5 min)
+MAX_RELLENO = 3
+
+
+def _aplicar_rangos(df: pd.DataFrame, rangos: dict) -> pd.DataFrame:
+    """Deja vacío lo que está fuera de rango. Los límites pueden ser otra columna."""
+    for col, (minimo, maximo) in rangos.items():
+        if col in df.columns:
+            valores = pd.to_numeric(df[col], errors="coerce")
+            df[col] = valores.where((valores >= minimo) & (valores <= maximo))
+    return df
+
+
+def _cuadrar_suma(df: pd.DataFrame, total: str, a: str, b: str, maximo: float) -> pd.DataFrame:
+    """Si total = a + b y falla uno de los tres, se recupera exacto con los otros dos."""
+    _aplicar_rangos(df, {c: (0, maximo) for c in (total, a, b)})
+    if a in df.columns and b in df.columns:
+        df[total] = df[total].fillna(df[a] + df[b])
+        df[a] = df[a].fillna((df[total] - df[b]).clip(lower=0))
+        df[b] = df[b].fillna((df[total] - df[a]).clip(lower=0))
+    return df
+
+
+def _posicion_catalogo(df: pd.DataFrame, sentsoreak: list) -> pd.DataFrame:
+    """Los sensores no se mueven: la posición sale siempre del catálogo."""
+    for eje in ("x", "z"):
+        if eje in df.columns:
+            mapa = {s["id"]: s.get(eje) for s in sentsoreak}
+            df[eje] = df["sensor_id"].map(mapa).fillna(pd.to_numeric(df[eje], errors="coerce"))
+    return df
+
+
 def kargatu_sentsore_katalogoa(bidea: Path = KATALOGO_BIDEA) -> dict:
     """40 trafiko-sentsore eta 20 oinezko-sentsore aktiboak dituen YAML katalogoa kargatzen du."""
     if not bidea.exists():
@@ -46,10 +88,10 @@ def limpiar_trafico(df: pd.DataFrame, max_count_balioduna: float = 500.0) -> pd.
     df["zona"] = df["sensor_id"].map(zona_mapa).fillna("Ezezaguna")
 
     # 3. Outlier-ak (adib. S58 7108 ibilgailurekin) eta balio negatiboak garbitu
-    df["count"] = pd.to_numeric(df["count"], errors="coerce")
-    # Un sensor averiado puede mandar texto en vez de número: se convierte en vacío
-    df["avg_speed_kmh"] = pd.to_numeric(df["avg_speed_kmh"], errors="coerce")
-    df.loc[(df["count"] < 0) | (df["count"] > max_count_balioduna), "count"] = np.nan
+    # Un sensor averiado puede mandar texto o valores imposibles: se convierten en vacío
+    df = _cuadrar_suma(df, "count", "count_fwd", "count_bwd", max_count_balioduna)
+    df = _aplicar_rangos(df, RANGOS_TRAFICO)
+    df = _posicion_catalogo(df, trafiko_sentsoreak)
     df["count"] = (
         df.groupby("sensor_id")["count"]
         .transform(lambda s: s.interpolate(method="linear").ffill().bfill())
@@ -63,6 +105,8 @@ def limpiar_trafico(df: pd.DataFrame, max_count_balioduna: float = 500.0) -> pd.
         abiadura_librea,
         df["avg_speed_kmh"],
     )
+    # Si falta la velocidad: la última válida del sensor y, si el hueco es largo, su mediana
+    df["avg_speed_kmh"] = df.groupby("sensor_id")["avg_speed_kmh"].ffill(limit=MAX_RELLENO)
     df["avg_speed_kmh"] = df["avg_speed_kmh"].fillna(
         df.groupby("sensor_id")["avg_speed_kmh"].transform("median")
     )
@@ -111,8 +155,9 @@ def limpiar_peatones(df: pd.DataFrame, max_count_balioduna: float = 1000.0) -> p
     df["zona"] = df["sensor_id"].map(zona_mapa).fillna("Ezezaguna")
 
     # 3. Unean uneko NaN-ak (P17, P20) egotzi eta negatiboak/outlier-ak baztertu
-    df["count"] = pd.to_numeric(df["count"], errors="coerce")
-    df.loc[(df["count"] < 0) | (df["count"] > max_count_balioduna), "count"] = np.nan
+    df = _cuadrar_suma(df, "count", "count_walk", "count_cross", max_count_balioduna)
+    df = _aplicar_rangos(df, RANGOS_PEATONES)
+    df = _posicion_catalogo(df, oinezko_sentsoreak)
     df["count"] = (
         df.groupby("sensor_id")["count"]
         .transform(lambda s: s.interpolate(method="linear").ffill().bfill())
@@ -128,6 +173,13 @@ def limpiar_buses(df: pd.DataFrame) -> pd.DataFrame:
     df = df.sort_values(["line_id", "timestamp"]).drop_duplicates(subset=["line_id", "timestamp"])
     df = _numericas(df, ["stops", "buses", "passengers", "capacity", "occupancy_pct",
                          "full_buses", "waiting", "left_behind", "fleet", "unserved"])
+    df = _aplicar_rangos(df, RANGOS_BUSES)
+    # No puede haber más pasajeros que plazas ni más buses que flota
+    df = _aplicar_rangos(df, {"passengers": (0, df["capacity"]), "buses": (0, df["fleet"]),
+                              "full_buses": (0, df["fleet"])})
+    cols = [c for c in [*RANGOS_BUSES, "passengers", "buses", "full_buses"] if c in df.columns]
+    df[cols] = df.groupby("line_id")[cols].ffill(limit=MAX_RELLENO)
+    df["occupancy_pct"] = (df["passengers"] / df["capacity"] * 100).round(1)
     # Geralekuan igo ezinik geratutako bidaiariengatiko zigorra
     df["ratio_desatendidos"] = df["unserved"] / (df["passengers"] + df["waiting"] + 1.0)
     return df.reset_index(drop=True)
@@ -138,10 +190,14 @@ def limpiar_hiria(df_hiria: pd.DataFrame, df_clima: pd.DataFrame = None) -> pd.D
         return df_hiria
     df = _gehitu_denbora(df_hiria)
     df = df.sort_values("timestamp").drop_duplicates(subset=["timestamp"])
+    medidas = [c for c in df.columns if c not in ("timestamp", "weekday", "hora", "dia_semana", "es_finde")]
+    df = _aplicar_rangos(df, {c: (0, MAX_VELOCIDAD if c == "avg_speed_kmh" else np.inf) for c in medidas})
+    df[medidas] = df[medidas].ffill(limit=MAX_RELLENO)
 
     if df_clima is not None and not df_clima.empty:
         eguraldia = df_clima.copy()
-        eguraldia["time"] = pd.to_datetime(eguraldia["time"])
+        eguraldia["time"] = pd.to_datetime(eguraldia["time"], format="mixed", errors="coerce")
+        eguraldia = _aplicar_rangos(eguraldia.dropna(subset=["time"]), RANGOS_CLIMA)
         eguraldia = eguraldia.sort_values("time").drop_duplicates(subset=["time"])
         df = pd.merge_asof(
             df,
@@ -151,8 +207,8 @@ def limpiar_hiria(df_hiria: pd.DataFrame, df_clima: pd.DataFrame = None) -> pd.D
             direction="nearest",
             tolerance=pd.Timedelta("1h"),
         )
-        df["rain_mm_h"] = pd.to_numeric(df["rain_mm_h"], errors="coerce")
-        df["llueve"] = (df["rain_mm_h"].fillna(0) > 0.1).astype(int)
+        # 1 = llueve, 0 = no llueve, vacío = no hay dato del tiempo
+        df["llueve"] = (df["rain_mm_h"] > 0.1).astype(float).where(df["rain_mm_h"].notna())
     return df.reset_index(drop=True)
 
 
@@ -188,6 +244,14 @@ def _numericas(df: pd.DataFrame, columnas: list[str]) -> pd.DataFrame:
     return df
 
 
+def _capacidad_fiable(df: pd.DataFrame, clave: str) -> pd.DataFrame:
+    """Capacidad vacía, 0 o disparatada: se usa la mediana de ese parking o estación."""
+    mediana = df["capacity"].where(df["capacity"] > 0).groupby(df[clave]).transform("median")
+    valida = (df["capacity"] > 0) & (df["capacity"] <= mediana * 5)
+    df["capacity"] = df["capacity"].where(valida, mediana)
+    return df[df["capacity"] > 0].copy()
+
+
 def limpiar_parkings(df: pd.DataFrame, katalogoa: dict = None) -> pd.DataFrame:
     """Aparkalekuak: plazas fuera de rango, ocupación recalculada y zona."""
     if df.empty:
@@ -197,10 +261,9 @@ def limpiar_parkings(df: pd.DataFrame, katalogoa: dict = None) -> pd.DataFrame:
     df = df.sort_values(["parking_id", "timestamp"]).drop_duplicates(subset=["parking_id", "timestamp"], keep="last")
     df = _numericas(df, ["capacity", "occupied", "free", "occupancy_pct"])
 
-    # Capacidad: si falta o es 0, la mayor vista en ese parking
-    cap_max = df.groupby("parking_id")["capacity"].transform("max")
-    df["capacity"] = df["capacity"].where(df["capacity"] > 0, cap_max)
-    df = df[df["capacity"] > 0].copy()
+    # Fuera de rango = fallo de lectura (si solo se recortara, 7.000 ocupadas parecería "lleno")
+    df = _capacidad_fiable(df, "parking_id")
+    df = _aplicar_rangos(df, {"occupied": (0, df["capacity"] * 1.1), "free": (0, df["capacity"])})
 
     # Ocupadas: si falta, capacidad - libres; siempre entre 0 y la capacidad
     df["occupied"] = df["occupied"].fillna(df["capacity"] - df["free"])
@@ -227,9 +290,9 @@ def limpiar_bicis(df: pd.DataFrame, katalogoa: dict = None) -> pd.DataFrame:
     df = df.sort_values(["station_id", "timestamp"]).drop_duplicates(subset=["station_id", "timestamp"], keep="last")
     df = _numericas(df, ["x", "z", "capacity", "bikes", "free_docks", "takes", "returns", "occupancy_pct"])
 
-    cap_max = df.groupby("station_id")["capacity"].transform("max")
-    df["capacity"] = df["capacity"].where(df["capacity"] > 0, cap_max)
-    df = df[df["capacity"] > 0].copy()
+    df = _capacidad_fiable(df, "station_id")
+    df = _aplicar_rangos(df, {"bikes": (0, df["capacity"] * 1.1), "free_docks": (0, df["capacity"]),
+                              "takes": (0, 500), "returns": (0, 500)})
 
     df["bikes"] = df["bikes"].fillna(df["capacity"] - df["free_docks"])
     df["bikes"] = df.groupby("station_id")["bikes"].transform(lambda s: s.interpolate().ffill().bfill())
