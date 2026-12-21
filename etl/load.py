@@ -2,6 +2,7 @@
 import os
 import time
 from pathlib import Path
+import numpy as np
 import pandas as pd
 from pymongo import ASCENDING, UpdateOne
 from etl.mongo import DB_NAME, db
@@ -169,30 +170,23 @@ def generar_capa_gold(df_t: pd.DataFrame, df_p: pd.DataFrame) -> dict[str, pd.Da
     """Construye tablas agregadas (Gold) sobre todo el histórico limpio."""
     gold = {}
     if not df_t.empty:
-        gold["gold_trafikoa_auzo_orduka"] = (
+        # 1. Velocidad × coches: así los intervalos sin coches pesan 0 en la media
+        df_t = df_t.assign(_vel_x_coches=df_t["avg_speed_kmh"] * df_t["count"])
+
+        tabla = (
             df_t.groupby(["zona", "dia_semana", "es_finde", "hora"], as_index=False)
             .agg(
                 sentsore_kop=("sensor_id", "nunique"),
                 batezbesteko_fluxua=("count", "mean"),
                 max_fluxua=("count", "max"),
-                batezbesteko_abiadura=("avg_speed_kmh", "mean"),
+                _vel_x_coches=("_vel_x_coches", "sum"),   # 2. Sumar
+                _coches=("count", "sum"),
                 pilaketa_indizea=("indice_congestion", "mean"),
             )
-            .round(2)
         )
-
-    if not df_p.empty:
-        gold["gold_oinezkoak_auzo_orduka"] = (
-            df_p.groupby(["zona", "dia_semana", "es_finde", "hora"], as_index=False)
-            .agg(
-                sentsore_kop=("sensor_id", "nunique"),
-                batezbesteko_fluxua=("count", "mean"),
-                max_fluxua=("count", "max"),
-            )
-            .round(2)
-        )
-    return gold
-
+        # 3. Dividir. Si no pasó ningún coche en todo el grupo, queda vacío y no se divide entre 0
+        tabla["batezbesteko_abiadura"] = tabla["_vel_x_coches"] / tabla["_coches"].replace(0, np.nan)
+        gold["gold_trafikoa_auzo_orduka"] = tabla.drop(columns=["_vel_x_coches", "_coches"]).round(2)
 
 def generar_gold_movilidad(df_park: pd.DataFrame, df_bici: pd.DataFrame) -> dict[str, pd.DataFrame]:
     """Gold de parkings y bicis: perfil medio por zona, día de la semana y hora."""

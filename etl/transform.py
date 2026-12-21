@@ -112,6 +112,7 @@ def limpiar_trafico(df: pd.DataFrame, max_count_balioduna: float = 500.0) -> pd.
         .transform(lambda s: s.ffill().bfill())  # último valor conocido, sin mirar al futuro
         .fillna(0.0)
     )
+    medida = df["avg_speed_kmh"].notna()
 
     # 4. count == 0 eta avg_speed_kmh NaN bada, bidea libre dago (sentsorearen 90. pertzentila)
     refs = cargar_referencias()
@@ -146,6 +147,11 @@ def limpiar_trafico(df: pd.DataFrame, max_count_balioduna: float = 500.0) -> pd.
         cond_puntual.groupby(df["sensor_id"])
         .transform(lambda s: s.rolling(3, min_periods=3).sum() == 3)
         .fillna(False)
+    )
+    df["origen_velocidad"] = np.select(
+    [medida, df["count"] == 0],
+    ["medida", "sin_coches"],
+    default="rellenada",
     )
     return df.reset_index(drop=True)
 
