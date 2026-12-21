@@ -187,6 +187,19 @@ def generar_capa_gold(df_t: pd.DataFrame, df_p: pd.DataFrame) -> dict[str, pd.Da
         # 3. Dividir. Si no pasó ningún coche en todo el grupo, queda vacío y no se divide entre 0
         tabla["batezbesteko_abiadura"] = tabla["_vel_x_coches"] / tabla["_coches"].replace(0, np.nan)
         gold["gold_trafikoa_auzo_orduka"] = tabla.drop(columns=["_vel_x_coches", "_coches"]).round(2)
+        
+    if not df_p.empty:
+        gold["gold_oinezkoak_auzo_orduka"] = (
+            df_p.groupby(["zona", "dia_semana", "es_finde", "hora"], as_index=False)
+            .agg(
+                sentsore_kop=("sensor_id", "nunique"),
+                batezbesteko_fluxua=("count", "mean"),
+                max_fluxua=("count", "max"),
+            )
+            .round(2)
+        )
+    return gold
+        
 
 def generar_gold_movilidad(df_park: pd.DataFrame, df_bici: pd.DataFrame) -> dict[str, pd.DataFrame]:
     """Gold de parkings y bicis: perfil medio por zona, día de la semana y hora."""
