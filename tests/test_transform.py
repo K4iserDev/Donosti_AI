@@ -79,3 +79,13 @@ def test_referencias_fijas_no_dependen_de_los_datos_nuevos():
     solo = limpiar_trafico(base)[columnas]
     con_futuro = limpiar_trafico(pd.concat([base, futuro]))[columnas].head(4)
     pd.testing.assert_frame_equal(solo, con_futuro)
+
+
+def test_hueco_tras_intervalo_sin_coches_copia_la_ultima_velocidad_medida():
+    df = limpiar_trafico(pd.DataFrame({
+        "timestamp": TS, "sensor_id": "S34", "sensor_name": "x",
+        "count": [10, 0, 10, 10], "avg_speed_kmh": [20, None, 9999, None],
+    }))
+    assert df["origen_velocidad"].tolist() == ["medida", "sin_coches", "rellenada", "rellenada"]
+    assert df["avg_speed_kmh"].tolist()[2:] == [20, 20]
+    assert df["avg_speed_kmh"][1] > 20

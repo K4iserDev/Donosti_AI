@@ -117,16 +117,26 @@ def limpiar_trafico(df: pd.DataFrame, max_count_balioduna: float = 500.0) -> pd.
     # 4. count == 0 eta avg_speed_kmh NaN bada, bidea libre dago (sentsorearen 90. pertzentila)
     refs = cargar_referencias()
     abiadura_librea = _referencia(df, refs, "vel_libre", "avg_speed_kmh", 0.90).fillna(30.0)
-    df["avg_speed_kmh"] = np.where(
-        (df["count"] == 0) & (df["avg_speed_kmh"].isna()),
-        abiadura_librea,
-        df["avg_speed_kmh"],
+    # Última velocidad medida del sensor (aún no hay valores inventados que copiar)
+    ultima = df.groupby("sensor_id")["avg_speed_kmh"].ffill(limit=MAX_RELLENO)
+
+    df["avg_speed_kmh"] = np.select(
+        [medida.to_numpy(), (df["count"] == 0).to_numpy()],
+        [df["avg_speed_kmh"], abiadura_librea],
+        default=ultima,
     )
-    # Si falta la velocidad: la última válida del sensor y, si el hueco es largo, su mediana
-    df["avg_speed_kmh"] = df.groupby("sensor_id")["avg_speed_kmh"].ffill(limit=MAX_RELLENO)
+    # Hueco largo sin ninguna medida reciente: mediana del sensor
     df["avg_speed_kmh"] = df["avg_speed_kmh"].fillna(
         _referencia(df, refs, "vel_mediana", "avg_speed_kmh", 0.50)
     )
+
+    # De dónde sale cada velocidad: de la API, sin coches (vía libre) o rellenada por un fallo
+    origen = np.select(
+        [medida.to_numpy(), (df["count"] == 0).to_numpy()],
+        ["medida", "sin_coches"],
+        default="rellenada",
+    )
+    df["origen_velocidad"] = origen
 
     # 5. Pilaketa-indizea (ibilgailuak / abiadura)
     df["indice_congestion"] = df["count"] / (df["avg_speed_kmh"] + 1.0)
@@ -147,11 +157,6 @@ def limpiar_trafico(df: pd.DataFrame, max_count_balioduna: float = 500.0) -> pd.
         cond_puntual.groupby(df["sensor_id"])
         .transform(lambda s: s.rolling(3, min_periods=3).sum() == 3)
         .fillna(False)
-    )
-    df["origen_velocidad"] = np.select(
-    [medida, df["count"] == 0],
-    ["medida", "sin_coches"],
-    default="rellenada",
     )
     return df.reset_index(drop=True)
 
